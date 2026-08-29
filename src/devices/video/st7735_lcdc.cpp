@@ -22,8 +22,16 @@
 
 DEFINE_DEVICE_TYPE(ST7735, st7735_lcdc_device, "st7735", "Sitronix ST7735 LCD Controller")
 
+namespace {
+
+// rows are 0x200 pixels apart, 256 of them covers the 160 line portrait layout
+constexpr unsigned BUFFER_SIZE = 0x200 * 256;
+
+} // anonymous namespace
+
 st7735_lcdc_device::st7735_lcdc_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock) :
-	device_t(mconfig, ST7735, tag, owner, clock)
+	device_t(mconfig, ST7735, tag, owner, clock),
+	m_rotate_portrait(true)
 {
 }
 
@@ -44,7 +52,7 @@ u32 st7735_lcdc_device::render_to_bitmap(screen_device &screen, bitmap_rgb32 &bi
 			{
 				int const count = (y * 0x200) + x;
 
-				u16 const dat = m_displaybuffer[count & 0xffff];
+				u16 const dat = m_displaybuffer[count & (BUFFER_SIZE - 1)];
 
 				int const b = ((dat >> 0) & 0x1f) << 3;
 				int const g = ((dat >> 5) & 0x3f) << 2;
@@ -198,13 +206,13 @@ void st7735_lcdc_device::lcdc_data_w(u8 data)
 			// toumapet: MADCTL set to 08 (MY 0 MX 0 MV 0 ML 0 RGB 1 MH 0)
 			// touma558: MADCTL set to 00 (MY 0 MX 0 MV 0 ML 0 RGB 0 MH 0) (is this being correctly set, the RGB order is the same as others?)
 
-			if (BIT(m_madctl, 5)) // MV
+			if (BIT(m_madctl, 5) || !m_rotate_portrait) // MV
 			{
-				m_displaybuffer[((m_posx + (m_posy * 0x200))) & 0xffff] = m_pixellatch;
+				m_displaybuffer[((m_posx + (m_posy * 0x200))) & (BUFFER_SIZE - 1)] = m_pixellatch;
 			}
 			else
 			{
-				m_displaybuffer[((m_posy + ((129 - m_posx) * 0x200))) & 0xffff] = m_pixellatch;
+				m_displaybuffer[((m_posy + ((129 - m_posx) * 0x200))) & (BUFFER_SIZE - 1)] = m_pixellatch;
 			}
 
 			m_posx++;
@@ -370,7 +378,7 @@ void st7735_lcdc_device::lcdc_data_w(u8 data)
 
 void st7735_lcdc_device::device_start()
 {
-	m_displaybuffer = make_unique_clear<u16 []>(256 * 256);
+	m_displaybuffer = make_unique_clear<u16 []>(BUFFER_SIZE);
 	m_posx = 0;
 	m_posy = 0;
 	m_posminx = 0;
@@ -385,7 +393,7 @@ void st7735_lcdc_device::device_start()
 	m_pixelbyte = 0;
 	m_pixellatch = 0;
 
-	save_pointer(NAME(m_displaybuffer), 256 * 256);
+	save_pointer(NAME(m_displaybuffer), BUFFER_SIZE);
 	save_item(NAME(m_posx));
 	save_item(NAME(m_posy));
 	save_item(NAME(m_posminx));

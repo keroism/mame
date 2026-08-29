@@ -17,6 +17,11 @@ public:
 	// construction/destruction
 	st7735_lcdc_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0);
 
+	// writes with MV clear are stored rotated by default, which suits boards
+	// that show a portrait image on a landscape screen; clear this when the
+	// screen is portrait itself
+	void set_rotate_portrait(bool rotate) { m_rotate_portrait = rotate; }
+
 	void lcdc_command_w(u8 data);
 	u8 lcdc_data_r();
 	void lcdc_data_w(u8 data);
@@ -28,6 +33,8 @@ protected:
 	virtual void device_reset() override ATTR_COLD;
 
 private:
+	bool m_rotate_portrait;
+
 	std::unique_ptr<u16 []> m_displaybuffer;
 	u16 m_posx, m_posy;
 	u16 m_posminx, m_posmaxx;
