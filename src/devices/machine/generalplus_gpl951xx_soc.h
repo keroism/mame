@@ -117,6 +117,7 @@ private:
 	void tft_ctrl_w(u16 data);
 	void tft_memmode_wcmd_w(u16 data);
 	void tft_transfer_frame();
+	void tft_transfer_single();
 
 	u16 pllsel_r();
 	void pllsel_w(u16 data);
@@ -244,6 +245,7 @@ private:
 	template<int Timer> TIMER_DEVICE_CALLBACK_MEMBER(timer_cb);
 
 	TIMER_DEVICE_CALLBACK_MEMBER(adc_timer_cb);
+	TIMER_DEVICE_CALLBACK_MEMBER(tft_transfer_cb);
 
 	u16 m_byteswap;
 
@@ -290,6 +292,7 @@ private:
 	u16 m_memmode_wcmd;
 	u16 m_tft_ctrl;
 	bool m_tft_frame_pushed;
+	bool m_tft_single_mode;
 	bitmap_rgb32 m_tft_bitmap;
 
 	u16 m_tft_rgb_ctrl;
@@ -318,6 +321,7 @@ private:
 	// devices
 	required_device_array<timer_device, 8> m_timer;
 	required_device<timer_device> m_adc_timer;
+	required_device<timer_device> m_tft_timer;
 	required_device<gpl951xx_rtc_device> m_rtc;
 	required_device<gpl_chx_device> m_gpl_chx;
 	required_device<dac_16bit_r2r_twos_complement_device> m_dac0;

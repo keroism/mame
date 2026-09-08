@@ -90,6 +90,8 @@ void gpl_timebase_device::timebase_ctrl_w(u16 data)
 {
 	LOGMASKED(LOG_TIMEBASE, "%s:sunplus_gcm394_base_device::timebase%c_ctrl_w %04x\n", machine().describe_context(), 'a'+Timer, data);
 
+	const u16 old = m_timebase_ctrl[Timer];
+
 	if (data & 0x8000)
 	{
 		m_timebase_ctrl[Timer] = data & 0x7fff;
@@ -99,6 +101,13 @@ void gpl_timebase_device::timebase_ctrl_w(u16 data)
 	{
 		m_timebase_ctrl[Timer] = data;
 	}
+
+	// the timebase runs freely once enabled, so writes that only acknowledge
+	// the interrupt must not disturb it (punirune paces its main loop on the
+	// flag and restarting the timer on every acknowledge stretched the period
+	// by the acknowledge latency)
+	if (((old ^ m_timebase_ctrl[Timer]) & 0x2003) == 0)
+		return;
 
 	if (m_timebase_ctrl[Timer] & 0x2000)
 	{

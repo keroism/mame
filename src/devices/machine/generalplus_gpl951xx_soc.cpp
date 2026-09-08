@@ -411,6 +411,7 @@ void generalplus_gpl951xx_device::device_start()
 	save_item(NAME(m_memmode_wcmd));
 	save_item(NAME(m_tft_ctrl));
 	save_item(NAME(m_tft_frame_pushed));
+	save_item(NAME(m_tft_single_mode));
 	save_item(NAME(m_spifc_rx_fifo));
 	save_item(NAME(m_spifc_rx_read_latch));
 	save_item(NAME(m_io_buffer));
@@ -471,6 +472,7 @@ void generalplus_gpl951xx_device::device_reset()
 	m_memmode_wcmd = 0;
 	m_tft_ctrl = 0;
 	m_tft_frame_pushed = false;
+	m_tft_single_mode = false;
 	m_keych_enable1 = 0;
 	m_keych_enable2 = 0;
 	m_keych_status1 = 0;
@@ -789,8 +791,44 @@ void generalplus_gpl951xx_device::tft_ctrl_w(u16 data)
 		else if (mode == 0x0a)
 			m_i80_data_out(m_memmode_wcmd);
 		else if (mode == 0x0d) // I80 Single mode - the TFT engine pushes one PPU frame to the panel
-			tft_transfer_frame();
-		// mode 0x0c (I80 Continuous mode) pushes a frame every vblank, see vblank()
+			tft_transfer_single();
+		else if (mode == 0x0c) // I80 Continuous mode pushes a frame every vblank, see vblank()
+			m_tft_single_mode = false;
+	}
+	else
+	{
+		m_tft_single_mode = false;
+	}
+}
+
+// In single mode the frame interrupt belongs to the frame the game asked
+// for: the PPU renders it while the TFT engine streams it to the panel and
+// signals the end of the frame when the transfer completes. punirune builds
+// its sprite list in the main loop and copies it to the PPU from that
+// interrupt, which only works out if the interrupt follows the push rather
+// than coming from free running video timing.
+void generalplus_gpl951xx_device::tft_transfer_single()
+{
+	const rectangle visarea = m_screen->visible_area();
+	const u32 bytes = visarea.width() * visarea.height() * 2;
+
+	tft_transfer_frame();
+	m_tft_single_mode = true;
+
+	// the I80 write cycle takes a few system clocks per byte
+	m_tft_timer->adjust(attotime::from_ticks(bytes * 4, clock() * 2), 0);
+}
+
+TIMER_DEVICE_CALLBACK_MEMBER(generalplus_gpl951xx_device::tft_transfer_cb)
+{
+	if (param == 0)
+	{
+		m_spg_video->vblank(1);
+		m_tft_timer->adjust(attotime::from_usec(500), 1);
+	}
+	else
+	{
+		m_spg_video->vblank(0);
 	}
 }
 
@@ -863,6 +901,10 @@ void generalplus_gpl951xx_device::vblank(int state)
 
 	if (state && ((m_tft_ctrl & 0x00f1) == 0x00c1)) // I80 Continuous mode
 		tft_transfer_frame();
+
+	// in single mode the frame interrupts come from the pushed frames
+	if (m_tft_single_mode)
+		return;
 
 	m_spg_video->vblank(state);
 }
@@ -2221,6 +2263,7 @@ void generalplus_gpl951xx_device::device_add_mconfig(machine_config &config)
 	TIMER(config, m_timer[7]).configure_generic(FUNC(generalplus_gpl951xx_device::timer_cb<7>));
 
 	TIMER(config, m_adc_timer).configure_generic(FUNC(generalplus_gpl951xx_device::adc_timer_cb));
+	TIMER(config, m_tft_timer).configure_generic(FUNC(generalplus_gpl951xx_device::tft_transfer_cb));
 
 	GPL951XX_RTC(config, m_rtc);
 }
@@ -2252,6 +2295,7 @@ generalplus_gpl951xx_device::generalplus_gpl951xx_device(const machine_config &m
 	m_adc_in(*this, 0),
 	m_timer(*this, { "timer_a", "timer_b", "timer_c", "timer_d", "timer_e", "timer_f", "timer_g", "timer_h" }),
 	m_adc_timer(*this, "adc_timer"),
+	m_tft_timer(*this, "tft_timer"),
 	m_rtc(*this, "rtc"),
 	m_gpl_chx(*this, "gpl_chx"),
 	m_dac0(*this, "dac0"),
