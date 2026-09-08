@@ -135,20 +135,13 @@ void generalplus_gpl951xx_device::spifc_cmd_w(u16 data)
 	m_spi_reset(1);
 	m_spi_out_cmd(data & 0x00ff);
 
-	if (!(m_spifc_para & 0x1000))
+	// With the wo_addr bit set the software supplies no address, but a Page
+	// Program still needs one, so the SPIFC sends the address it tracks
+	// internally, which advances with every byte programmed. The save code
+	// relies on this, seeding the address once and then programming its
+	// records with byte-wise wo_addr transactions.
+	if (!(m_spifc_para & 0x1000) || (data & 0xff) == 0x02)
 	{
-		m_spi_out((m_spifc_addr >> 16) & 0xff);
-		m_spi_out((m_spifc_addr >> 8) & 0xff);
-		m_spi_out((m_spifc_addr >> 0) & 0xff);
-
-	}
-	else if ((data & 0xff) == 0x02)
-	{
-		// A Page Program issued with the wo_addr bit carries no address phase
-		// on the bus; the SPIFC supplies its internally tracked address, which
-		// advances with every byte programmed.  The save code depends on this,
-		// writing its records with byte-wise wo_addr program transactions
-		// after seeding the address registers just once.
 		m_spi_out((m_spifc_addr >> 16) & 0xff);
 		m_spi_out((m_spifc_addr >> 8) & 0xff);
 		m_spi_out((m_spifc_addr >> 0) & 0xff);
@@ -823,6 +816,8 @@ TIMER_DEVICE_CALLBACK_MEMBER(generalplus_gpl951xx_device::tft_transfer_cb)
 {
 	if (param == 0)
 	{
+		// hold the frame end state for a while, as the video timing would
+		// during its blanking period
 		m_spg_video->vblank(1);
 		m_tft_timer->adjust(attotime::from_usec(500), 1);
 	}
