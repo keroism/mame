@@ -240,7 +240,7 @@ void gpl_chx_device::chb_data_w(u16 data)
 
 	if (m_chb_fifo_entries < 16)
 	{
-		m_chb_fifo[m_cha_fifo_writepos] = data;
+		m_chb_fifo[m_chb_fifo_writepos] = data;
 		m_chb_fifo_writepos++;
 		m_chb_fifo_writepos &= 0xf;
 
