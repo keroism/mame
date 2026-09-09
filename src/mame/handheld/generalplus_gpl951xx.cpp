@@ -428,6 +428,23 @@ static INPUT_PORTS_START( bubltea ) // has 3 surface buttons and the straw
 	PORT_CONFSETTING(      0x0000, "Empty" )
 INPUT_PORTS_END
 
+static INPUT_PORTS_START( pockrmsr ) // three buttons and a doorbell on IOB1-IOB5, plus a sliding cover; no finger
+	PORT_INCLUDE(base)
+
+	// the button scan reads port B as ((~portb) >> 1) & 0x1f
+	PORT_MODIFY("IN1")
+	PORT_BIT( 0x0002, IP_ACTIVE_LOW, IPT_BUTTON1 ) PORT_NAME("Left")     // increases the value during setup
+	PORT_BIT( 0x0010, IP_ACTIVE_LOW, IPT_BUTTON4 ) PORT_NAME("Doorbell")
+	PORT_BIT( 0x0004, IP_ACTIVE_LOW, IPT_BUTTON2 ) PORT_NAME("Center")   // moves to the next item during setup
+	PORT_BIT( 0x0008, IP_ACTIVE_LOW, IPT_BUTTON3 ) PORT_NAME("Right")    // moves to the previous item during setup
+	PORT_BIT( 0x0020, IP_ACTIVE_LOW, IPT_OTHER )   PORT_NAME("Cover (closed)") PORT_TOGGLE
+
+	PORT_MODIFY("ADC5") // battery voltage sense, game locks up on a low battery warning if this reads too low
+	PORT_CONFNAME( 0xffff, 0xffff, "Battery Level" )
+	PORT_CONFSETTING(      0xffff, "Full" )
+	PORT_CONFSETTING(      0x0000, "Empty" )
+INPUT_PORTS_END
+
 static INPUT_PORTS_START( dsgnpal )
 	PORT_INCLUDE(base)
 
@@ -921,7 +938,7 @@ CONS(2021, teriermn,  0,        0, puni, base, generalplus_gpl951xx_game_state, 
 CONS(2021, flufflav, 0,        0, flufflav, bubltea, generalplus_gpl951xx_game_state, empty_init, "Happinet", "Fuwatcho Uncho Fuwa Fuwa (lavender, Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
 
 // available in 2 colours, ROM confirmed to be the same on both
-CONS(2021, pockrmsr,  0,        0, puni, base, generalplus_gpl951xx_game_state, empty_init, "Bandai", "Pocket Room - Sanrio Characters (Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
+CONS(2021, pockrmsr,  0,        0, puni, pockrmsr, generalplus_gpl951xx_game_state, empty_init, "Bandai", "Pocket Room - Sanrio Characters (Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
 
 // Pocket Monsters ガチッとゲットだぜ! モンスターボールゴー! - Pocket Monsters is printed on the inner shell, but not the box?
 CONS(2021, pokgoget, 0,        0, poke, bfspyhnt, generalplus_gpl951xx_game_state, empty_init, "Takara Tomy", "Gachitto Get da ze! Monster Ball Go! (210406, Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
