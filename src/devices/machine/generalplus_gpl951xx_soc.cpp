@@ -1592,11 +1592,12 @@ u16 generalplus_gpl951xx_device::spi_direct_bank_r(offs_t offset)
 		return 0x0000;
 
 	// the banked window continues seamlessly from the end of the directly
-	// mapped area, with the bank register selecting a further 8MB page: the
-	// speech data punirunea streams through here with the bank set to 1 must
-	// come from the same page as everything else on a part this size
+	// mapped area; bit 1 of the bank register then selects the 4MB half of
+	// the part. punirune streams its speech with the bank at 1 (which leaves
+	// the half unchanged), while pockrmsr reads its save from the upper half
+	// with the bank at 2.
 	offset += 0x1f7000;
-	offset += (m_spi_bank & 0x3f) * 0x400000;
+	offset += (m_spi_bank >> 1) * 0x200000;
 
 	u16 ret = (m_spiregion[((offset * 2) + 0) & (m_spisize-1)]) | (m_spiregion[((offset * 2) + 1) & (m_spisize-1)] << 8);
 	return ret;
