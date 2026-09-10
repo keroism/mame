@@ -151,6 +151,7 @@ protected:
 		uint32_t m_irq;
 		uint32_t m_sirq;
 		uint32_t m_sb;
+		uint32_t m_shadow_sb[2]; // shift buffer stashed on IRQ [0] / FIQ [1] entry
 		uint32_t m_aq;
 		uint32_t m_fra;
 		uint32_t m_bnk;

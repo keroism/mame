@@ -294,6 +294,7 @@ void unsp_device::device_start()
 	save_item(NAME(m_core->m_fir_move));
 	save_item(NAME(m_core->m_sirq));
 	save_item(NAME(m_core->m_sb));
+	save_item(NAME(m_core->m_shadow_sb));
 	save_item(NAME(m_core->m_aq));
 	save_item(NAME(m_core->m_fra));
 	save_item(NAME(m_core->m_bnk));
@@ -341,6 +342,8 @@ void unsp_device::device_reset()
 	m_core->m_enable_fiq = 0;
 	m_core->m_fir_move = 1;
 	m_core->m_sb = 0;
+	m_core->m_shadow_sb[0] = 0;
+	m_core->m_shadow_sb[1] = 0;
 	m_core->m_aq = 0;
 	m_core->m_fra = 0;
 	m_core->m_bnk = 0;
@@ -465,6 +468,12 @@ inline void unsp_device::trigger_fiq()
 
 	standard_irq_callback(UNSP_FIQ_LINE, m_core->m_r[REG_PC]);
 	m_core->m_fiq = 1;
+	// the shift buffer is used to carry bits between the halves of the
+	// multi-word shift idiom the SunPlus compiler emits, so it has to survive
+	// an interrupt: GeneralPlus' own SACM library saves and restores it when it
+	// hijacks the foreground with a faked interrupt frame, but not in its real
+	// interrupt handlers, which shift freely
+	m_core->m_shadow_sb[1] = m_core->m_sb;
 
 	push(m_core->m_r[REG_PC], &m_core->m_r[REG_SP]);
 	push(m_core->m_r[REG_SR], &m_core->m_r[REG_SP]);
@@ -479,6 +488,7 @@ inline void unsp_device::trigger_irq(int line)
 
 	standard_irq_callback(UNSP_IRQ0_LINE+line, m_core->m_r[REG_PC]);
 	m_core->m_irq = 1;
+	m_core->m_shadow_sb[0] = m_core->m_sb;
 
 	push(m_core->m_r[REG_PC], &m_core->m_r[REG_SP]);
 	push(m_core->m_r[REG_SR], &m_core->m_r[REG_SP]);

@@ -50,10 +50,12 @@ void unsp_device::execute_remaining(const uint16_t op)
 			if (m_core->m_fiq)
 			{
 				m_core->m_fiq = 0;
+				m_core->m_sb = m_core->m_shadow_sb[1];
 			}
 			else if (m_core->m_irq)
 			{
 				m_core->m_irq = 0;
+				m_core->m_sb = m_core->m_shadow_sb[0];
 			}
 			return;
 		}
