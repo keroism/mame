@@ -100,14 +100,17 @@ void gpl_chx_device::cha_ctrl_w(u16 data)
 
 	if (data & 0x8000)
 	{
-		// clear flag
+		// writing the flag bit back clears it
 		data &= 0x7fff;
-		m_updateirqs_cb(1);
 	}
 
 	m_cha_ctrl = data;
 
 	//check_cha_fifo_empty();
+
+	// the interrupt line must be re-evaluated from the stored value, not the
+	// one still holding the flag we were asked to acknowledge
+	m_updateirqs_cb(1);
 }
 
 // P_CHA_Data
@@ -214,14 +217,17 @@ void gpl_chx_device::chb_ctrl_w(u16 data)
 
 	if (data & 0x8000)
 	{
-		// clear flag
+		// writing the flag bit back clears it
 		data &= 0x7fff;
-		m_updateirqs_cb(1);
 	}
 
 	m_chb_ctrl = data;
 
 	//check_chb_fifo_empty();
+
+	// the interrupt line must be re-evaluated from the stored value, not the
+	// one still holding the flag we were asked to acknowledge
+	m_updateirqs_cb(1);
 }
 
 // P_CHB_Data
