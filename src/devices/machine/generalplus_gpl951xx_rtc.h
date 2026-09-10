@@ -14,6 +14,11 @@ public:
 
 	gpl951xx_rtc_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock = 0);
 
+	auto updateirqs_callback() { return m_updateirqs_cb.bind(); }
+
+	// an interrupt is pending when a flagged event is also enabled
+	bool irq_pending() const { return (m_reg40 & m_reg50 & 0x0f) != 0; }
+
 	void rtc_regs(address_map &map) ATTR_COLD;
 
 	u16 rtc_readdata_r();
@@ -52,6 +57,10 @@ private:
 	void loadcnt_w(offs_t offset, u8 data);
 	void alarmdat_w(offs_t offset, u8 data);
 	u8 timerval_r(offs_t offset);
+
+	void set_flags(u8 flags);
+
+	devcb_write_line m_updateirqs_cb;
 
 	u8 m_rtc_addr;
 	u8 m_read_dat;

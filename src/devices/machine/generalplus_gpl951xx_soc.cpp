@@ -1471,6 +1471,9 @@ u16 generalplus_gpl951xx_device::int_status2_r()
 	if (m_gpl_timebase->timebase_irq_flag<2>())
 		ret |= 0x0400;
 
+	if (m_rtc->irq_pending())
+		ret |= 0x0002;
+
 	return ret;
 }
 
@@ -2106,7 +2109,11 @@ void generalplus_gpl951xx_device::gpspi_direct_internal_map(address_map &map)
 
 void generalplus_gpl951xx_device::update_interrupts(int state)
 {
-	if (m_gpl_timebase->timebase_irq_flag<0>() || m_gpl_timebase->timebase_irq_flag<1>())
+	// the RTC shares IRQ7 with timebases A and B unless INT_Priority2 promotes it to the FIQ
+	const bool rtc_irq = m_rtc->irq_pending();
+	const bool rtc_fiq = (m_int_priority_2 & 0x0002) != 0;
+
+	if (m_gpl_timebase->timebase_irq_flag<0>() || m_gpl_timebase->timebase_irq_flag<1>() || (rtc_irq && !rtc_fiq))
 	{
 		set_state_unsynced(UNSP_IRQ7_LINE, ASSERT_LINE);
 	}
@@ -2155,7 +2162,7 @@ void generalplus_gpl951xx_device::update_interrupts(int state)
 		set_state_unsynced(UNSP_IRQ0_LINE, CLEAR_LINE);
 	}
 
-	if ((cha_fifo_irq && (m_int_priority_1 & 0x0010)) || (chb_fifo_irq && (m_int_priority_1 & 0x0020)))
+	if ((cha_fifo_irq && (m_int_priority_1 & 0x0010)) || (chb_fifo_irq && (m_int_priority_1 & 0x0020)) || (rtc_irq && rtc_fiq))
 	{
 		set_state_unsynced(UNSP_FIQ_LINE, ASSERT_LINE);
 	}
@@ -2262,6 +2269,7 @@ void generalplus_gpl951xx_device::device_add_mconfig(machine_config &config)
 	TIMER(config, m_tft_timer).configure_generic(FUNC(generalplus_gpl951xx_device::tft_transfer_cb));
 
 	GPL951XX_RTC(config, m_rtc);
+	m_rtc->updateirqs_callback().set(FUNC(generalplus_gpl951xx_device::update_interrupts));
 }
 
 // it is not currently confirmed that this is the same for all GPL951xx chips, but it has been verified across multiple devices

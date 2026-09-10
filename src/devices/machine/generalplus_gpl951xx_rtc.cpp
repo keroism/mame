@@ -15,7 +15,8 @@ DEFINE_DEVICE_TYPE(GPL951XX_RTC, gpl951xx_rtc_device, "gpl951xx_rtc", "GPL951XX 
 gpl951xx_rtc_device::gpl951xx_rtc_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock) :
 	device_t(mconfig, GPL951XX_RTC, tag, owner, clock),
 	device_memory_interface(mconfig, *this),
-	m_space_config("rtc", ENDIANNESS_LITTLE, 8, 8, 0, address_map_constructor(FUNC(gpl951xx_rtc_device::rtc_regs), this))
+	m_space_config("rtc", ENDIANNESS_LITTLE, 8, 8, 0, address_map_constructor(FUNC(gpl951xx_rtc_device::rtc_regs), this)),
+	m_updateirqs_cb(*this)
 {
 }
 
@@ -129,13 +130,16 @@ void gpl951xx_rtc_device::reg02_w(u8 data)
 u8 gpl951xx_rtc_device::reg40_r()
 {
 	LOGMASKED(LOG_RTC, "%s: gpl951xx_rtc_device::reg40_r\n", machine().describe_context());
-	return m_reg40;
+	return m_reg40 & 0x0f;
 }
 
 void gpl951xx_rtc_device::reg40_w(u8 data)
 {
 	LOGMASKED(LOG_RTC, "%s: gpl951xx_rtc_device::reg40_w %02x\n", machine().describe_context(), data);
-	m_reg40 = data;
+	// the flags are acknowledged through the upper nibble, the SDK writes 0xf0
+	// to clear all of them before enabling the interrupts it wants
+	m_reg40 &= ~((data >> 4) & 0x0f);
+	m_updateirqs_cb(1);
 }
 
 // Reg50
@@ -155,6 +159,7 @@ void gpl951xx_rtc_device::reg50_w(u8 data)
 {
 	LOGMASKED(LOG_RTC, "%s: gpl951xx_rtc_device::reg50_w %02x\n", machine().describe_context(), data);
 	m_reg50 = data;
+	m_updateirqs_cb(1);
 }
 
 void gpl951xx_rtc_device::loadcnt_w(offs_t offset, u8 data)
@@ -178,7 +183,7 @@ void gpl951xx_rtc_device::alarmdat_w(offs_t offset, u8 data)
 	m_alarmdat = m_alarmdat & ~bits;
 	m_alarmdat |= databits;
 
-	LOGMASKED(LOG_RTC, "%s: gpl951xx_rtc_device::alarmdat_w (offset %02x) %02x (alarmdat is now %08x%08x)\n", machine().describe_context(), offset, data, (u32)(m_loadcnt >> 32), (u32)(m_loadcnt & 0xffffffff));
+	LOGMASKED(LOG_RTC, "%s: gpl951xx_rtc_device::alarmdat_w (offset %02x) %02x (alarmdat is now %08x%08x)\n", machine().describe_context(), offset, data, (u32)(m_alarmdat >> 32), (u32)(m_alarmdat & 0xffffffff));
 }
 
 u8 gpl951xx_rtc_device::timerval_r(offs_t offset)
@@ -253,9 +258,31 @@ void gpl951xx_rtc_device::rtc_request_w(u16 data)
 		m_read_dat = readbyte(m_rtc_addr);
 }
 
+void gpl951xx_rtc_device::set_flags(u8 flags)
+{
+	m_reg40 |= flags;
+	if (irq_pending())
+		m_updateirqs_cb(1);
+}
+
 TIMER_DEVICE_CALLBACK_MEMBER( gpl951xx_rtc_device::rtc_cb )
 {
-	m_timerval++;
+	// the timer counts the 32768Hz clock directly (the SDK programs an alarm
+	// of N seconds as N * 32768 counts), so the half-second and second
+	// interrupts fall out of the counter crossing those boundaries
+	m_timerval = (m_timerval + 1) & 0xffffffffffffULL;
+
+	u8 flags = 0;
+	if ((m_timerval & 0x3fff) == 0)
+		flags |= 0x08; // HalfSecint
+	if ((m_timerval & 0x7fff) == 0)
+		flags |= 0x01; // Secint
+	// the alarm register has no low byte (the SDK writes bits 47:8 to 0x21-0x25)
+	if ((m_timerval & 0xff) == 0 && (m_timerval >> 8) == (m_alarmdat >> 8))
+		flags |= 0x02; // Alarmint
+
+	if (flags)
+		set_flags(flags);
 }
 
 void gpl951xx_rtc_device::device_add_mconfig(machine_config &config)
