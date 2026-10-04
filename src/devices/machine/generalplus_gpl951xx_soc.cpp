@@ -62,7 +62,7 @@ u8 generalplus_gpl951xx_device::get_byte_from_rx_fifo()
 
 // 15  tx_done
 // 14  rx_empty
-// 13
+// 13  idle
 // 12
 //
 // 11
@@ -77,8 +77,8 @@ u8 generalplus_gpl951xx_device::get_byte_from_rx_fifo()
 //
 // 3   mio[1]
 // 2   mio[0]
-// 1
-// 0   back2idle
+// 1   clk_prestate
+// 0   pending
 
 u16 generalplus_gpl951xx_device::spifc_ctrl_r()
 {
@@ -87,7 +87,8 @@ u16 generalplus_gpl951xx_device::spifc_ctrl_r()
 
 	ret |= 0x8000; // tx_done
 	if (m_bytes_in_spifc_rx_fifo == 0) ret |= 0x4000; // rx_empty
-	ret |= 0x0001; // back2idle
+	ret |= 0x2000; // idle
+	ret |= 0x0001; // pending
 
 	return ret;
 }
@@ -173,10 +174,10 @@ void generalplus_gpl951xx_device::spifc_cmd_w(u16 data)
 // 5   enhan_by[5]
 // 4   enhan_by[4]
 //
-// 3   enhan_by[4]
-// 2   enhan_by[3]
-// 1   enhan_by[2]
-// 0   enhan_by[1]
+// 3   enhan_by[3]
+// 2   enhan_by[2]
+// 1   enhan_by[1]
+// 0   enhan_by[0]
 
 
 u16 generalplus_gpl951xx_device::spifc_para_r()
