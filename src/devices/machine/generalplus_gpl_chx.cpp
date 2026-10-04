@@ -166,7 +166,12 @@ void gpl_chx_device::cha_data_w(u16 data)
 u16 gpl_chx_device::cha_fifo_r()
 {
 	LOGMASKED(LOG_CHX, "%s: gpl_chx_device::cha_fifo_r\n", machine().describe_context());
-	return (m_cha_fifo_reg & 0xfff0) | (m_cha_fifo_entries & 0x000f);
+	// a full FIFO holds 16 entries, which reads back as 0 in the 4-bit used
+	// count, so the full flag is the only way to tell it from an empty one
+	u16 ret = (m_cha_fifo_reg & 0x0ff0) | (m_cha_fifo_entries & 0x000f);
+	if (m_cha_fifo_entries >= 16)
+		ret |= 0x8000; // FFUL
+	return ret;
 }
 
 void gpl_chx_device::cha_fifo_w(u16 data)
@@ -265,7 +270,12 @@ void gpl_chx_device::chb_data_w(u16 data)
 u16 gpl_chx_device::chb_fifo_r()
 {
 	LOGMASKED(LOG_CHX, "%s: gpl_chx_device::chb_fifo_r\n", machine().describe_context());
-	return (m_chb_fifo_reg & 0xfff0) | (m_chb_fifo_entries & 0x000f);
+	// a full FIFO holds 16 entries, which reads back as 0 in the 4-bit used
+	// count, so the full flag is the only way to tell it from an empty one
+	u16 ret = (m_chb_fifo_reg & 0x0ff0) | (m_chb_fifo_entries & 0x000f);
+	if (m_chb_fifo_entries >= 16)
+		ret |= 0x8000; // FFUL
+	return ret;
 }
 
 void gpl_chx_device::chb_fifo_w(u16 data)
