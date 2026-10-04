@@ -51,9 +51,13 @@ void gpl951xx_rtc_device::device_start()
 	save_item(NAME(m_timerval));
 
 	save_item(NAME(m_reg00));
+	save_item(NAME(m_reg02));
 
 	// not on reset? (should be saved as NV?)
-	m_reg00 = 0;
+	// Rtcclken and Timerdir come up set, so the macro counts up by default
+	m_reg00 = 0x05;
+	// the reliable code reads back as 0 after the RTC macro has lost power
+	m_reg02 = 0;
 	m_loadcnt = 0;
 	m_alarmdat = 0;
 	m_timerval = 0;
@@ -71,18 +75,20 @@ void gpl951xx_rtc_device::device_reset()
 
 // Reg00
 //
-// 4  Rtcclken
-// 3  Rtcrst
-// 2  Timerdir
-// 1  SWreset
-// 0  Busy
+// 4  Busy     - a write to the counter registers has not reached the 32kHz
+//               domain yet, write 1 to clear (the titles only ever poll it)
+// 3  swreset  - 1: reset RTC_APR_Core
+// 2  Timerdir - 1: count up, 0: count down (comes up set)
+// 1  Rtcrst   - 1: reset the analog circuit
+// 0  Rtcclken - RTC macro clock enable (comes up set)
 
 u8 gpl951xx_rtc_device::reg00_r()
 {
 	LOGMASKED(LOG_RTC, "%s: gpl951xx_rtc_device::reg00_r\n", machine().describe_context());
-	// punirune enables the RTC clock and waits for Rtcclken to read back as set
-	// before showing timed message boxes, never report Busy or the resets as held
-	return m_reg00 & 0x1c;
+	// none of the titles write this register, they only poll Busy in a tight
+	// loop after every macro write the way the SDK's RTC_CheckRTCBusy does, so
+	// it has to read back clear
+	return m_reg00 & 0x0f;
 }
 
 void gpl951xx_rtc_device::reg00_w(u8 data)
@@ -93,10 +99,8 @@ void gpl951xx_rtc_device::reg00_w(u8 data)
 
 // Reg01
 //
-// 3  Slow_clk
-// 2  Reserved
-// 1  Strong
-// 0  Reserved
+// 1  Strong - the STRONG output pin value
+// 0  RRP    - OSC enhance mode, comes up set
 
 u8 gpl951xx_rtc_device::reg01_r()
 {
@@ -136,9 +140,10 @@ u8 gpl951xx_rtc_device::reg40_r()
 void gpl951xx_rtc_device::reg40_w(u8 data)
 {
 	LOGMASKED(LOG_RTC, "%s: gpl951xx_rtc_device::reg40_w %02x\n", machine().describe_context(), data);
-	// the flags are acknowledged through the upper nibble, the SDK writes 0xf0
-	// to clear all of them before enabling the interrupts it wants
-	m_reg40 &= ~((data >> 4) & 0x0f);
+	// a flag is cleared by writing 0 to it: the SDK writes 0xf0 to clear all of
+	// them before enabling the interrupts it wants, while the titles' second
+	// interrupt handler writes 0xfe to acknowledge just Secint
+	m_reg40 &= data & 0x0f;
 	m_updateirqs_cb(1);
 }
 
