@@ -32,6 +32,7 @@ void generic_spi_flash_device::device_start()
 	save_item(NAME(m_spi_state));
 	save_item(NAME(m_spi_latch));
 	save_item(NAME(m_spi_state_step));
+	save_item(NAME(m_addr_length));
 	save_item(NAME(m_spi_statusreg));
 	save_item(NAME(m_spi_configreg));
 	save_item(NAME(m_bitbang_cs));
@@ -50,6 +51,7 @@ void generic_spi_flash_device::device_start()
 void generic_spi_flash_device::device_reset()
 {
 	m_spi_addr = 0;
+	m_addr_length = 3;
 	m_spi_state = 0;
 	m_spi_latch = 0;
 	m_spi_state_step = 0;
@@ -179,6 +181,23 @@ void generic_spi_flash_device::get_command(u8 data)
 		LOGMASKED(LOG_SPI, "Set SPI to CRMR (Continuous Read Mode Reset)\n");
 		m_spi_state = READY_FOR_COMMAND;
 	}
+	else if (data == COMMAND_00_NOP)
+	{
+		// not a real opcode, clocked out as an idle byte; the part ignores it
+		m_spi_state = READY_FOR_COMMAND;
+	}
+	else if (data == COMMAND_B7_EN4B)
+	{
+		LOGMASKED(LOG_SPI, "Set SPI to 4-byte address mode\n");
+		m_addr_length = 4;
+		m_spi_state = READY_FOR_COMMAND;
+	}
+	else if (data == COMMAND_E9_EX4B)
+	{
+		LOGMASKED(LOG_SPI, "Set SPI to 3-byte address mode\n");
+		m_addr_length = 3;
+		m_spi_state = READY_FOR_COMMAND;
+	}
 	else
 	{
 		fatalerror("SPI set to unknown/unhandled command %02x\n", data);
@@ -192,7 +211,7 @@ u8 generic_spi_flash_device::next_bitbang_byte() const
 	switch (m_spi_state)
 	{
 	case COMMAND_03_READ:
-		if (m_spi_state_step >= 3 && m_spiptr && m_length)
+		if (m_spi_state_step >= m_addr_length && m_spiptr && m_length)
 			return m_spiptr[m_spi_addr & (m_length - 1)];
 		break;
 
@@ -200,7 +219,7 @@ u8 generic_spi_flash_device::next_bitbang_byte() const
 		return m_spi_state_step ? 0x00 : m_spi_statusreg;
 
 	case COMMAND_0B_FAST_READ:
-		if (m_spi_state_step >= 4 && m_spiptr && m_length)
+		if (m_spi_state_step >= m_addr_length + 1 && m_spiptr && m_length)
 			return m_spiptr[m_spi_addr & (m_length - 1)];
 		break;
 
@@ -216,7 +235,7 @@ u8 generic_spi_flash_device::next_bitbang_byte() const
 		break;
 
 	case COMMAND_EB_4READ:
-		if (m_spi_state_step >= 6 && m_spiptr && m_length)
+		if (m_spi_state_step >= m_addr_length + 3 && m_spiptr && m_length)
 			return m_spiptr[m_spi_addr & (m_length - 1)];
 		break;
 	}
@@ -279,116 +298,86 @@ int generic_spi_flash_device::so_r() const
 	return m_bitbang_cs ? 1 : m_bitbang_so;
 }
 
+// Collect the command's address, which is three bytes normally but four when
+// the part has been put in 4-byte address mode (parts larger than 128Mbit
+// need it as the 24-bit address can no longer reach the whole device).
+// Returns true while address bytes are still being consumed.
+bool generic_spi_flash_device::collect_address(u8 data)
+{
+	if (m_spi_state_step < m_addr_length)
+	{
+		if (m_spi_state_step == 0)
+			m_spi_addr = 0;
+		m_spi_addr = (m_spi_addr << 8) | data;
+		m_spi_state_step++;
+		return true;
+	}
+	return false;
+}
+
 void generic_spi_flash_device::process_read_command(u8 data)
 {
-	switch (m_spi_state_step)
-	{
-	case 0x00:
-		m_spi_addr = (m_spi_addr & 0x00ffff) | (data << 16); m_spi_state_step++;
-		break;
-	case 0x01:
-		m_spi_addr = (m_spi_addr & 0xff00ff) | (data << 8); m_spi_state_step++;
-		break;
-	case 0x02:
-		m_spi_addr = (m_spi_addr & 0xffff00) | (data); m_spi_state_step++;
-		break;
-	default:
-		m_spi_latch = m_spiptr[(m_spi_addr++) & (m_length - 1)];
-		break;
-	}
+	if (collect_address(data))
+		return;
+
+	m_spi_latch = m_spiptr[(m_spi_addr++) & (m_length - 1)];
 }
 
 void generic_spi_flash_device::process_hsread_command(u8 data)
 {
-	switch (m_spi_state_step)
+	if (collect_address(data))
+		return;
+
+	if (m_spi_state_step < m_addr_length + 1)
 	{
-	case 0x00:
-		m_spi_addr = (m_spi_addr & 0x00ffff) | (data << 16); m_spi_state_step++;
-		break;
-	case 0x01:
-		m_spi_addr = (m_spi_addr & 0xff00ff) | (data << 8); m_spi_state_step++;
-		break;
-	case 0x02:
-		m_spi_addr = (m_spi_addr & 0xffff00) | (data); m_spi_state_step++;
-		break;
-	case 0x03:
 		/* dummy */  m_spi_state_step++;
-		break;
-	default:
-		m_spi_latch = m_spiptr[(m_spi_addr++) & (m_length - 1)];
-		break;
+		return;
 	}
+
+	m_spi_latch = m_spiptr[(m_spi_addr++) & (m_length - 1)];
 }
 
 // has configurable dummy bytes?
 void generic_spi_flash_device::process_read4_command(u8 data)
 {
-	switch (m_spi_state_step)
+	if (collect_address(data))
+		return;
+
+	if (m_spi_state_step < m_addr_length + 3)
 	{
-	case 0x00:
-		m_spi_addr = (m_spi_addr & 0x00ffff) | (data << 16); m_spi_state_step++;
-		break;
-	case 0x01:
-		m_spi_addr = (m_spi_addr & 0xff00ff) | (data << 8); m_spi_state_step++;
-		break;
-	case 0x02:
-		m_spi_addr = (m_spi_addr & 0xffff00) | (data); m_spi_state_step++;
-		break;
-	case 0x03: case 0x04: case 0x05:
 		/* dummy */  m_spi_state_step++;
-		break;
-	default:
-		m_spi_latch = m_spiptr[(m_spi_addr++) & (m_length - 1)];
-		break;
+		return;
 	}
+
+	m_spi_latch = m_spiptr[(m_spi_addr++) & (m_length - 1)];
 }
 
 void generic_spi_flash_device::process_write_command(u8 data)
 {
-	switch (m_spi_state_step)
-	{
-	case 0x00:
-		m_spi_addr = (m_spi_addr & 0x00ffff) | (data << 16); m_spi_state_step++;
-		break;
-	case 0x01:
-		m_spi_addr = (m_spi_addr & 0xff00ff) | (data << 8); m_spi_state_step++;
-		break;
-	case 0x02:
-		m_spi_addr = (m_spi_addr & 0xffff00) | (data); m_spi_state_step++;
-		break;
-	default:
+	if (collect_address(data))
+		return;
 
-		if (m_spi_statusreg & 0x02)
-		{
-			LOGMASKED(LOG_SPI, "Write SPI data %02x at %08x\n", data, m_spi_addr);
-			m_spiptr[(m_spi_addr++) & (m_length - 1)] = data;
-		}
-		else
-		{
-			LOGMASKED(LOG_SPI, "Write SPI data %02x at %08x (but write protect enabled)\n", data, m_spi_addr);
-		}
-		break;
+	if (m_spi_statusreg & 0x02)
+	{
+		LOGMASKED(LOG_SPI, "Write SPI data %02x at %08x\n", data, m_spi_addr);
+		m_spiptr[(m_spi_addr++) & (m_length - 1)] = data;
+	}
+	else
+	{
+		LOGMASKED(LOG_SPI, "Write SPI data %02x at %08x (but write protect enabled)\n", data, m_spi_addr);
 	}
 }
 
 void generic_spi_flash_device::process_sector_erase_command(u8 data)
 {
-	switch (m_spi_state_step)
+	if (collect_address(data))
 	{
-	case 0x00:
-		m_spi_addr = (m_spi_addr & 0x00ffff) | (data << 16); m_spi_state_step++;
-		break;
-	case 0x01:
-		m_spi_addr = (m_spi_addr & 0xff00ff) | (data << 8); m_spi_state_step++;
-		break;
-	case 0x02:
-		m_spi_addr = (m_spi_addr & 0xffff00) | (data); m_spi_state_step++;
-		LOGMASKED(LOG_SPI, "SPI set to Erase Sector with address %08x\n", m_spi_addr);
-		break;
-	default:
-		LOGMASKED(LOG_SPI, "unexpected byte %02x when writing sector erase address\n", data);
-		break;
+		if (m_spi_state_step == m_addr_length)
+			LOGMASKED(LOG_SPI, "SPI set to Erase Sector with address %08x\n", m_spi_addr);
+		return;
 	}
+
+	LOGMASKED(LOG_SPI, "unexpected byte %02x when writing sector erase address\n", data);
 }
 
 void generic_spi_flash_device::process_status_write_command(u8 data)

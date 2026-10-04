@@ -56,6 +56,8 @@ private:
 	{
 		READY_FOR_COMMAND = 0x00,
 
+		COMMAND_00_NOP = 0x00,
+
 		COMMAND_01_WRSR = 0x01,
 		COMMAND_02_PP = 0x02,
 		COMMAND_03_READ = 0x03,
@@ -86,7 +88,10 @@ private:
 
 		COMMAND_AB_RDP = 0xab,
 
+		COMMAND_B7_EN4B = 0xb7,
 		COMMAND_B9_DP = 0xb9,
+
+		COMMAND_E9_EX4B = 0xe9,
 
 		COMMAND_EB_4READ = 0xeb,
 
@@ -95,6 +100,7 @@ private:
 	};
 
 	void get_command(u8 data);
+	bool collect_address(u8 data);
 	void process_hsread_command(u8 data);
 	void process_read_command(u8 data);
 	void process_read4_command(u8 data);
@@ -112,6 +118,7 @@ private:
 	u8 m_spi_state;
 	u8 m_spi_latch;
 	u8 m_spi_state_step;
+	u8 m_addr_length;
 	u8 m_spi_statusreg;
 	u8 m_spi_configreg;
 	u8 m_bitbang_cs;
