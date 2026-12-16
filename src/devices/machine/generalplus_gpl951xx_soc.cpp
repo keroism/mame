@@ -19,6 +19,7 @@
 #define LOG_TFT       (1U << 2)
 #define LOG_OTHER     (1U << 3)
 #define LOG_ADC       (1U << 4)
+#define LOG_SPI0      (1U << 5)
 
 #define VERBOSE     (LOG_SPIFC | LOG_OTHER)
 
@@ -441,6 +442,13 @@ void generalplus_gpl951xx_device::device_start()
 	save_item(NAME(m_tft_rgb_ctrl));
 	save_item(NAME(m_madc_ctrl));
 	save_item(NAME(m_madc_data));
+	save_item(NAME(m_spi0_ctrl));
+	save_item(NAME(m_spi0_txstatus));
+	save_item(NAME(m_spi0_rxstatus));
+	save_item(NAME(m_spi0_misc));
+	save_item(NAME(m_spi0_rx_fifo));
+	save_item(NAME(m_spi0_rx_head));
+	save_item(NAME(m_spi0_rx_count));
 
 	//set_vectorbase(0x8ff8); // uses vectors in the SPI space for IRQs
 	set_bootvectorbase(0x8ff8); // uses vector in internal ROM for boot
@@ -496,6 +504,12 @@ void generalplus_gpl951xx_device::device_reset()
 	m_misc_int_ctrl = 0;
 	m_pllchange = 0;
 	m_tft_rgb_ctrl = 0;
+
+	m_spi0_ctrl = 0;
+	m_spi0_txstatus = 0;
+	m_spi0_rxstatus = 0;
+	m_spi0_misc = 0;
+	spi0_reset_fifos();
 
 	for (int i = 0; i < 6; i++)
 	{
@@ -1139,6 +1153,134 @@ u16 generalplus_gpl951xx_device::madc_data_r()
 {
 	LOGMASKED(LOG_ADC, "%s: madc_data_r\n", machine().describe_context());
 	return m_madc_data;
+}
+
+
+// SPI0 - general purpose SPI port with 8 byte FIFOs (SPI1 at 7920 has the
+// same registers and is not emulated). Only master mode is emulated: a byte
+// written to TXData goes out at once and the byte clocked in at the same time
+// lands in the RX FIFO, so the TX FIFO always reads empty and the port is
+// never busy. The interrupts are not emulated.
+
+void generalplus_gpl951xx_device::spi0_reset_fifos()
+{
+	m_spi0_rx_head = 0;
+	m_spi0_rx_count = 0;
+	m_spi0_rxstatus &= ~0x0100; // RX_BUF_OVER_ERROR
+}
+
+// P_SPI0_Ctrl - 15 enable, 13 loopback, 11 reset, 8 slave mode,
+// 5 clock phase, 4 clock polarity, 2-0 SCK as SYSCLK/2 to SYSCLK/128
+u16 generalplus_gpl951xx_device::spi0_ctrl_r()
+{
+	return m_spi0_ctrl;
+}
+
+void generalplus_gpl951xx_device::spi0_ctrl_w(u16 data)
+{
+	LOGMASKED(LOG_SPI0, "%s: spi0_ctrl_w %04x\n", machine().describe_context(), data);
+
+	if (BIT(data, 11))
+		spi0_reset_fifos();
+
+	if (BIT(data, 15) && (data & 0x2100))
+		logerror("%s: SPI0 loopback and slave modes are not emulated (%04x)\n", machine().describe_context(), data);
+
+	m_spi0_ctrl = data;
+}
+
+// P_SPI0_TXStatus - 15 TX interrupt flag (write 1 to clear), 14 TX interrupt
+// enable, 6-4 TX interrupt level, 2-0 TX_Flag, taken to be the TX FIFO fill
+u16 generalplus_gpl951xx_device::spi0_txstatus_r()
+{
+	return m_spi0_txstatus;
+}
+
+void generalplus_gpl951xx_device::spi0_txstatus_w(u16 data)
+{
+	LOGMASKED(LOG_SPI0, "%s: spi0_txstatus_w %04x\n", machine().describe_context(), data);
+
+	if (BIT(data, 14))
+		logerror("%s: SPI0 TX interrupt is not emulated\n", machine().describe_context());
+
+	m_spi0_txstatus = data & 0x4070;
+}
+
+void generalplus_gpl951xx_device::spi0_txdata_w(u16 data)
+{
+	LOGMASKED(LOG_SPI0, "%s: spi0_txdata_w %02x\n", machine().describe_context(), data & 0xff);
+
+	// nothing is shifted while disabled, held in reset or in slave mode
+	if (!BIT(m_spi0_ctrl, 15) || BIT(m_spi0_ctrl, 11) || BIT(m_spi0_ctrl, 8))
+		return;
+
+	const u8 rx = m_spi0_rx();
+	m_spi0_tx(data & 0xff);
+
+	if (m_spi0_rx_count < std::size(m_spi0_rx_fifo))
+	{
+		m_spi0_rx_fifo[(m_spi0_rx_head + m_spi0_rx_count) % std::size(m_spi0_rx_fifo)] = rx;
+		m_spi0_rx_count++;
+	}
+	else
+	{
+		m_spi0_rxstatus |= 0x0100; // RX_BUF_OVER_ERROR, the new byte is dropped
+	}
+}
+
+// P_SPI0_RXStatus - 15 RX interrupt flag (write 1 to clear), 14 RX interrupt
+// enable, 9 RX FIFO full, 8 RX overrun, 6-4 RX interrupt level,
+// 2-0 RX_Flag, taken to be the RX FIFO fill
+u16 generalplus_gpl951xx_device::spi0_rxstatus_r()
+{
+	const bool full = m_spi0_rx_count == std::size(m_spi0_rx_fifo);
+	return m_spi0_rxstatus | (full ? 0x0200 : 0x0000) | (m_spi0_rx_count & 0x0007);
+}
+
+void generalplus_gpl951xx_device::spi0_rxstatus_w(u16 data)
+{
+	LOGMASKED(LOG_SPI0, "%s: spi0_rxstatus_w %04x\n", machine().describe_context(), data);
+
+	if (BIT(data, 14))
+		logerror("%s: SPI0 RX interrupt is not emulated\n", machine().describe_context());
+
+	m_spi0_rxstatus = (m_spi0_rxstatus & 0x0100) | (data & 0x4070);
+}
+
+u16 generalplus_gpl951xx_device::spi0_rxdata_r()
+{
+	if (!m_spi0_rx_count)
+	{
+		LOGMASKED(LOG_SPI0, "%s: spi0_rxdata_r with the RX FIFO empty\n", machine().describe_context());
+		return 0x0000;
+	}
+
+	const u8 data = m_spi0_rx_fifo[m_spi0_rx_head];
+	if (!machine().side_effects_disabled())
+	{
+		m_spi0_rx_head = (m_spi0_rx_head + 1) % std::size(m_spi0_rx_fifo);
+		m_spi0_rx_count--;
+	}
+	return data;
+}
+
+// P_SPI0_Misc - 9 overwrite when the RX FIFO is full, 8 smart FIFO mode,
+// 4 busy, 3 RX FIFO full, 2 RX FIFO not empty, 1 TX FIFO not full,
+// 0 TX FIFO empty
+u16 generalplus_gpl951xx_device::spi0_misc_r()
+{
+	const bool full = m_spi0_rx_count == std::size(m_spi0_rx_fifo);
+	return m_spi0_misc | (full ? 0x0008 : 0x0000) | (m_spi0_rx_count ? 0x0004 : 0x0000) | 0x0003;
+}
+
+void generalplus_gpl951xx_device::spi0_misc_w(u16 data)
+{
+	LOGMASKED(LOG_SPI0, "%s: spi0_misc_w %04x\n", machine().describe_context(), data);
+
+	if (data & 0x0300)
+		logerror("%s: SPI0 overwrite and smart FIFO modes are not emulated (%04x)\n", machine().describe_context(), data);
+
+	m_spi0_misc = data & 0x0300;
 }
 
 
@@ -1964,12 +2106,12 @@ void generalplus_gpl951xx_device::gpspi_direct_internal_map(address_map &map)
 	// 7924 - SPI1_RXData
 	// 7925 - SPI1_Misc
 
-	// 7940 - SPI0_Ctrl
-	// 7941 - SPI0_TXStatus
-	// 7942 - SPI0_TXData
-	// 7943 - SPI0_RXStatus
-	// 7944 - SPI0_RXData
-	// 7945 - SPI0_Misc
+	map(0x007940, 0x007940).rw(FUNC(generalplus_gpl951xx_device::spi0_ctrl_r), FUNC(generalplus_gpl951xx_device::spi0_ctrl_w)); // 7940 - SPI0_Ctrl
+	map(0x007941, 0x007941).rw(FUNC(generalplus_gpl951xx_device::spi0_txstatus_r), FUNC(generalplus_gpl951xx_device::spi0_txstatus_w)); // 7941 - SPI0_TXStatus
+	map(0x007942, 0x007942).w(FUNC(generalplus_gpl951xx_device::spi0_txdata_w)); // 7942 - SPI0_TXData
+	map(0x007943, 0x007943).rw(FUNC(generalplus_gpl951xx_device::spi0_rxstatus_r), FUNC(generalplus_gpl951xx_device::spi0_rxstatus_w)); // 7943 - SPI0_RXStatus
+	map(0x007944, 0x007944).r(FUNC(generalplus_gpl951xx_device::spi0_rxdata_r)); // 7944 - SPI0_RXData
+	map(0x007945, 0x007945).rw(FUNC(generalplus_gpl951xx_device::spi0_misc_r), FUNC(generalplus_gpl951xx_device::spi0_misc_w)); // 7945 - SPI0_Misc
 
 	// 79a0 - ADC_Setup
 	map(0x0079a1, 0x0079a1).rw(FUNC(generalplus_gpl951xx_device::madc_ctrl_r), FUNC(generalplus_gpl951xx_device::madc_ctrl_w)); // 79a1 - MADC_Ctrl
@@ -2348,6 +2490,8 @@ generalplus_gpl951xx_device::generalplus_gpl951xx_device(const machine_config &m
 	m_port_in(*this, 0),
 	m_port_out(*this),
 	m_adc_in(*this, 0),
+	m_spi0_tx(*this),
+	m_spi0_rx(*this, 0xff),
 	m_timer(*this, { "timer_a", "timer_b", "timer_c", "timer_d", "timer_e", "timer_f", "timer_g", "timer_h" }),
 	m_adc_timer(*this, "adc_timer"),
 	m_tft_timer(*this, "tft_timer"),

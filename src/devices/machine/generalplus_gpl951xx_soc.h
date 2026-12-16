@@ -44,6 +44,10 @@ public:
 	// power on, the others keep running when the game clears SYSPW_ON
 	auto pwrkey_in() { return m_pwrkey_in.bind(); }
 
+	// SPI0 in master mode; rx is sampled as each byte goes out on tx
+	auto spi0_tx() { return m_spi0_tx.bind(); }
+	auto spi0_rx() { return m_spi0_rx.bind(); }
+
 	auto i80_cmd_out() { return m_i80_cmd_out.bind(); }
 	auto i80_data_out() { return m_i80_data_out.bind(); }
 
@@ -227,6 +231,18 @@ private:
 	void madc_ctrl_w(u16 data);
 	u16 madc_data_r();
 
+	void spi0_reset_fifos();
+	u16 spi0_ctrl_r();
+	void spi0_ctrl_w(u16 data);
+	u16 spi0_txstatus_r();
+	void spi0_txstatus_w(u16 data);
+	void spi0_txdata_w(u16 data);
+	u16 spi0_rxstatus_r();
+	void spi0_rxstatus_w(u16 data);
+	u16 spi0_rxdata_r();
+	u16 spi0_misc_r();
+	void spi0_misc_w(u16 data);
+
 	u16 tft_rgb_ctrl_r();
 	void tft_rgb_ctrl_w(u16 data);
 
@@ -310,6 +326,14 @@ private:
 	u16 m_madc_ctrl;
 	u16 m_madc_data;
 
+	u16 m_spi0_ctrl;
+	u16 m_spi0_txstatus;
+	u16 m_spi0_rxstatus;
+	u16 m_spi0_misc;
+	u8 m_spi0_rx_fifo[8];
+	u8 m_spi0_rx_head;
+	u8 m_spi0_rx_count;
+
 	// config
 	u8 *m_spiregion;
 	u32 m_spisize;
@@ -328,6 +352,9 @@ private:
 	devcb_write16::array<6> m_port_out;
 
 	devcb_read16::array<6> m_adc_in;
+
+	devcb_write8 m_spi0_tx;
+	devcb_read8 m_spi0_rx;
 
 	// devices
 	required_device_array<timer_device, 8> m_timer;
