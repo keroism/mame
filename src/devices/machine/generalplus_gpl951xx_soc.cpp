@@ -397,6 +397,7 @@ void generalplus_gpl951xx_device::device_start()
 
 	m_tft_bitmap.allocate(320, 240);
 
+	m_pwrkey_timer = timer_alloc(FUNC(generalplus_gpl951xx_device::pwrkey_poll), this);
 
 	save_item(NAME(m_byteswap));
 	save_item(NAME(m_timer_ctrl));
@@ -429,6 +430,7 @@ void generalplus_gpl951xx_device::device_start()
 	save_item(NAME(m_keych_status2));
 	save_item(NAME(m_sys_ctrl));
 	save_item(NAME(m_pm_ctrl));
+	save_item(NAME(m_powered_off));
 	save_item(NAME(m_clock_ctrl));
 	save_item(NAME(m_cache_ctrl));
 	save_item(NAME(m_int_priority_1));
@@ -484,6 +486,8 @@ void generalplus_gpl951xx_device::device_reset()
 	m_spi_bank = 0;
 	m_sys_ctrl = 0;
 	m_pm_ctrl = 0;
+	m_powered_off = false;
+	m_pwrkey_timer->adjust(attotime::never);
 	m_clock_ctrl = 0;
 	m_cache_ctrl = 0;
 	m_int_priority_1 = 0;
@@ -841,6 +845,12 @@ TIMER_DEVICE_CALLBACK_MEMBER(generalplus_gpl951xx_device::tft_transfer_cb)
 
 u32 generalplus_gpl951xx_device::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)
 {
+	if (m_powered_off)
+	{
+		bitmap.fill(rgb_t::black(), cliprect);
+		return 0;
+	}
+
 	// when the game pushes frames to the panel over the i80 bus using the TFT
 	// memory modes, the panel shows the most recently pushed frame - the game
 	// only pushes when it has finished composing a frame, sampling the live
@@ -1341,6 +1351,25 @@ void generalplus_gpl951xx_device::sample_key_change()
 
 // Misc
 
+// P_PwrKey_State - bit 0 is high while the power key is pressed
+u16 generalplus_gpl951xx_device::pwrkey_state_r()
+{
+	return m_pwrkey_in() & 1;
+}
+
+// While SYSPW_ON is set the system holds its own power on; clearing it
+// switches the system off until the power key powers it on again, which
+// starts everything but the battery backed RTC from reset. Titles that
+// power off when idle rely on this to come back on through the power key.
+TIMER_CALLBACK_MEMBER(generalplus_gpl951xx_device::pwrkey_poll)
+{
+	if (m_pwrkey_in())
+	{
+		LOGMASKED(LOG_OTHER, "power key pressed, powering on\n");
+		reset();
+	}
+}
+
 u16 generalplus_gpl951xx_device::sys_ctrl_r()
 {
 	LOGMASKED(LOG_OTHER, "%s: generalplus_gpl951xx_device::sys_ctrl_r\n", machine().describe_context());
@@ -1350,7 +1379,16 @@ u16 generalplus_gpl951xx_device::sys_ctrl_r()
 void generalplus_gpl951xx_device::sys_ctrl_w(u16 data)
 {
 	LOGMASKED(LOG_OTHER, "%s: generalplus_gpl951xx_device::sys_ctrl_w %04x\n", machine().describe_context(), data);
+	const bool power_off = BIT(m_sys_ctrl, 15) && !BIT(data, 15);
 	m_sys_ctrl = data;
+
+	if (power_off && !m_pwrkey_in.isunset())
+	{
+		LOGMASKED(LOG_OTHER, "%s: SYSPW_ON cleared, powering off\n", machine().describe_context());
+		m_powered_off = true;
+		suspend(SUSPEND_REASON_HALT, true);
+		m_pwrkey_timer->adjust(attotime::from_msec(10), 0, attotime::from_msec(10));
+	}
 }
 
 void generalplus_gpl951xx_device::clock_ctrl_w(u16 data)
@@ -1764,7 +1802,7 @@ void generalplus_gpl951xx_device::gpspi_direct_internal_map(address_map &map)
 	//
 	// 7800 - BodyID
 	// 7801 - unused
-	// 7802 - PwrKey_State
+	map(0x007802, 0x007802).r(FUNC(generalplus_gpl951xx_device::pwrkey_state_r)); // 7802 - PwrKey_State
 	map(0x007803, 0x007803).rw(FUNC(generalplus_gpl951xx_device::sys_ctrl_r), FUNC(generalplus_gpl951xx_device::sys_ctrl_w)); // 7803 - SYS_CTRL (seems quite different between SoCs)
 	map(0x007804, 0x007804).rw(FUNC(generalplus_gpl951xx_device::clk_ctrl0_r), FUNC(generalplus_gpl951xx_device::clk_ctrl0_w)); // 7804 - CLK_Ctrl0
 	// 7805 - CLK_Ctrl1
@@ -2304,6 +2342,7 @@ generalplus_gpl951xx_device::generalplus_gpl951xx_device(const machine_config &m
 	m_spi_out(*this),
 	m_spi_out_cmd(*this),
 	m_spi_reset(*this),
+	m_pwrkey_in(*this, 0),
 	m_i80_cmd_out(*this),
 	m_i80_data_out(*this),
 	m_port_in(*this, 0),

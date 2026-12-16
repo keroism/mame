@@ -40,6 +40,10 @@ public:
 	auto spi_out_cmd() { return m_spi_out_cmd.bind(); }
 	auto spi_reset() { return m_spi_reset.bind(); }
 
+	// the PWRKEY pin; boards that wire it up get power off and power key
+	// power on, the others keep running when the game clears SYSPW_ON
+	auto pwrkey_in() { return m_pwrkey_in.bind(); }
+
 	auto i80_cmd_out() { return m_i80_cmd_out.bind(); }
 	auto i80_data_out() { return m_i80_data_out.bind(); }
 
@@ -181,8 +185,10 @@ private:
 
 	u8 get_byte_from_rx_fifo();
 
+	u16 pwrkey_state_r();
 	u16 sys_ctrl_r();
 	void sys_ctrl_w(u16 data);
+	TIMER_CALLBACK_MEMBER(pwrkey_poll);
 
 	void clock_ctrl_w(u16 data);
 	u16 clk_ctrl0_r();
@@ -278,6 +284,8 @@ private:
 
 	u16 m_sys_ctrl;
 	u16 m_pm_ctrl;
+	bool m_powered_off;
+	emu_timer *m_pwrkey_timer;
 	u16 m_clock_ctrl;
 	u16 m_cache_ctrl;
 
@@ -311,6 +319,7 @@ private:
 	devcb_write8 m_spi_out;
 	devcb_write8 m_spi_out_cmd;
 	devcb_write8 m_spi_reset;
+	devcb_read_line m_pwrkey_in;
 
 	devcb_write16 m_i80_cmd_out;
 	devcb_write16 m_i80_data_out;
