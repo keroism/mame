@@ -4,8 +4,6 @@
 #include "emu.h"
 #include "st7735_lcdc.h"
 
-#include "multibyte.h"
-
 
 // The ST7735 does not allow user to upload color conversion table
 // The ST7735S does allow user to upload conversion table (command 2d)
@@ -54,11 +52,7 @@ u32 st7735_lcdc_device::render_to_bitmap(screen_device &screen, bitmap_rgb32 &bi
 
 				u16 const dat = m_displaybuffer[count & (BUFFER_SIZE - 1)];
 
-				int const b = ((dat >> 0) & 0x1f) << 3;
-				int const g = ((dat >> 5) & 0x3f) << 2;
-				int const r = ((dat >> 11) & 0x1f) << 3;
-
-				dst[x] = (r << 16) | (g << 8) | (b << 0);
+				dst[x] = rgb_t(pal5bit(BIT(dat, 11, 5)), pal6bit(BIT(dat, 5, 6)), pal5bit(BIT(dat, 0, 5)));
 			}
 		}
 	}
