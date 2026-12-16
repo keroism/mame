@@ -45,6 +45,7 @@ public:
 	void dsgnpal(machine_config &config) ATTR_COLD;
 	void bftetris(machine_config &config) ATTR_COLD;
 	void pink218(machine_config &config) ATTR_COLD;
+	void pixtube(machine_config &config) ATTR_COLD;
 
 	void init_fif() ATTR_COLD;
 	void init_pink218() ATTR_COLD;
@@ -59,6 +60,7 @@ protected:
 	virtual void machine_reset() override ATTR_COLD;
 
 	void gpl951xx(machine_config &config) ATTR_COLD;
+	void i80_panel(machine_config &config) ATTR_COLD;
 
 	u32 bftetris_screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect);
 	u32 st7735_screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect);
@@ -445,6 +447,28 @@ static INPUT_PORTS_START( pockrmsr ) // three buttons and a doorbell on IOB1-IOB
 	PORT_CONFSETTING(      0x0000, "Empty" )
 INPUT_PORTS_END
 
+static INPUT_PORTS_START( pixtube ) // three buttons and the pull and flick lever
+	PORT_INCLUDE(base)
+
+	// the game folds IOB1-3, IOB7 and IOC4-5 into one key word; the button
+	// names follow what they do in the date setting, the lever direction is
+	// inferred from how the game steers with it
+	PORT_MODIFY("IN1")
+	PORT_BIT( 0x0002, IP_ACTIVE_LOW,  IPT_BUTTON2 ) PORT_NAME("Increase")
+	PORT_BIT( 0x0004, IP_ACTIVE_HIGH, IPT_BUTTON1 ) PORT_NAME("Power / Select") // also the PWRKEY, hold to power on
+	PORT_BIT( 0x0008, IP_ACTIVE_LOW,  IPT_BUTTON3 ) PORT_NAME("Decrease")
+	PORT_BIT( 0x0080, IP_ACTIVE_LOW,  IPT_BUTTON4 ) PORT_NAME("Lever Pull") // power builds up while held, releasing flicks
+
+	PORT_MODIFY("IN2") // these read high while the lever leans that way
+	PORT_BIT( 0x0010, IP_ACTIVE_HIGH, IPT_JOYSTICK_LEFT ) PORT_NAME("Lever Left")
+	PORT_BIT( 0x0020, IP_ACTIVE_HIGH, IPT_JOYSTICK_RIGHT ) PORT_NAME("Lever Right")
+
+	PORT_MODIFY("ADC5") // battery voltage sense, the game shows a flat battery and powers off on low readings
+	PORT_CONFNAME( 0xffff, 0xa000, "Battery Level" )
+	PORT_CONFSETTING(      0xa000, "Normal" )
+	PORT_CONFSETTING(      0x0000, "Empty" )
+INPUT_PORTS_END
+
 static INPUT_PORTS_START( dsgnpal )
 	PORT_INCLUDE(base)
 
@@ -609,22 +633,44 @@ void generalplus_gpl951xx_game_state::puni(machine_config &config)
 	m_screen->set_physical_aspect(1, 1);
 }
 
-void generalplus_gpl951xx_game_state::bubltea(machine_config &config)
+void generalplus_gpl951xx_game_state::i80_panel(machine_config &config)
 {
-	dsgnpal(config);
-	m_screen->set_visarea(0, 128-1, 0, 160-1);
-	m_screen->set_physical_aspect(128, 160);
-
 	// the PPU output is not shown directly, the game only powers up the PPU to
-	// have the TFT controller transfer frames to the panel over the i80 bus
+	// have the TFT controller transfer frames to the panel's own controller
+	// over the i80 bus; the visible area must match the frame size the game
+	// programs into the TFT controller
 	ST7735(config, m_st7735);
 	m_st7735->set_rotate_portrait(false);
 	m_maincpu->i80_cmd_out().set(FUNC(generalplus_gpl951xx_game_state::st7735_i80_cmd));
 	m_maincpu->i80_data_out().set(FUNC(generalplus_gpl951xx_game_state::st7735_i80_data));
 	m_screen->set_screen_update(FUNC(generalplus_gpl951xx_game_state::st7735_screen_update));
+}
+
+void generalplus_gpl951xx_game_state::bubltea(machine_config &config)
+{
+	dsgnpal(config);
+	m_screen->set_visarea(0, 128-1, 0, 160-1);
+	m_screen->set_physical_aspect(128, 160);
+	i80_panel(config);
 
 	// the physical straw is visible through the transparent LCD, simulate it
 	config.set_default_layout(layout_bubltea);
+}
+
+void generalplus_gpl951xx_game_state::pixtube(machine_config &config)
+{
+	dsgnpal(config);
+	m_screen->set_visarea(0, 128-1, 0, 128-1);
+	m_screen->set_physical_aspect(1, 1);
+
+	// the square panel's init sequence (gamma curve select 26h, B7h, F2h and
+	// 15 byte E0h/E1h tables) is for an ILI9163 style controller, which matches
+	// the ST7735 for every command the game relies on; the game sets a 128x160
+	// window but the TFT controller only streams 128x128 frames into it
+	i80_panel(config);
+
+	// the power key also reads back on IOB2, the game powers off when idle
+	m_maincpu->pwrkey_in().set_ioport("IN1").bit(2);
 }
 
 
@@ -865,6 +911,11 @@ ROM_START( chiikawa )
 	ROM_LOAD16_WORD_SWAP( "chiikawa_to_issho.bin", 0x0000, 0x800000, CRC(cb65a0f6) SHA1(2c8fa2c52fbb7968c4cebfd4b7bdf9b97f31f2f3) )
 ROM_END
 
+ROM_START( pixtube )
+	ROM_REGION16_BE(0x800000, "spi", ROMREGION_ERASE00 )
+	ROM_LOAD16_WORD_SWAP( "pixtube-purple.bin", 0x0000, 0x800000, CRC(e155c9c2) SHA1(036c07d4ad1e5e2113a4115e220c159145896ced) )
+ROM_END
+
 
 
 void generalplus_gpl951xx_game_state::init_fif()
@@ -990,3 +1041,5 @@ CONS( 2022, pink218,      0,       0,      pink218,   bfspyhnt, generalplus_gpl9
 CONS( 2022, smkfrnd,      0,       0,      puni,   segapet2, generalplus_gpl951xx_game_state, empty_init, "Tomy", "Sumikko Gurashi: Sumikko Friend", MACHINE_NOT_WORKING | MACHINE_NO_SOUND )
 
 CONS( 2022, chiikawa,     0,       0,      puni,   segapet2, generalplus_gpl951xx_game_state, empty_init, "Bandai", "Chiikawa to Issho (Japan)", MACHINE_NOT_WORKING | MACHINE_NO_SOUND )
+
+CONS( 2026, pixtube,      0,       0,      pixtube, pixtube, generalplus_gpl951xx_game_state, empty_init, "Takara Tomy", "PixTube (clear purple, Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND )
