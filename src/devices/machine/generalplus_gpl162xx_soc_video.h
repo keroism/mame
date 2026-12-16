@@ -84,6 +84,10 @@ public:
 	void tmap3_tilebase_lsb_w(u16 data);
 	void tmap3_tilebase_msb_w(u16 data);
 
+	// upper bits of the tile and attribute map pointers, as Tx1_N_PTRH, Tx1_A_PTRH ... Tx4_A_PTRH
+	u16 tmap_ptr_msb_r(offs_t offset);
+	void tmap_ptr_msb_w(offs_t offset, u16 data);
+
 	void vcomp_value_w(u16 data);
 	void vcomp_offset_w(u16 data);
 	void vcomp_step_w(u16 data);
@@ -204,6 +208,8 @@ private:
 
 	u16 m_tmap2_scroll[0x4];
 	u16 m_tmap3_scroll[0x4];
+
+	u16 m_tmap_ptr_msb[4][2]; // Tx1-Tx4 (tmap0, tmap1, tmap2, tmap3) tile map, attribute map
 
 
 	u16 m_707f;

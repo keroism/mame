@@ -379,16 +379,13 @@ void gpl_renderer_device::draw_tilestrip_rotozoom(bool read_from_csspace, uint32
 }
 
 
-void gpl_renderer_device::draw_linemap(bool read_from_csspace, const rectangle &cliprect, uint32_t scanline, int priority, uint32_t tilegfxdata_addr, uint16_t *scrollregs, uint16_t *tilemapregs, address_space &spc, uint16_t *paletteram)
+void gpl_renderer_device::draw_linemap(bool read_from_csspace, const rectangle &cliprect, uint32_t scanline, int priority, uint32_t tilegfxdata_addr, uint16_t *scrollregs, uint16_t *tilemapregs, uint32_t tilemap, uint32_t palette_map, address_space &spc, uint16_t *paletteram)
 {
 	// TODO, correct for segapet1 etc. but points at the wrong data for jak_s500
 	// (is the data on jak_s500 in the correct place?)
 
 	if ((scanline < cliprect.min_y) || (scanline >= cliprect.max_y))
 		return;
-
-	uint32_t tilemap = tilemapregs[2];
-	uint32_t palette_map = tilemapregs[3];
 
 	//uint32_t xscroll = scrollregs[0];
 	uint32_t yscroll = scrollregs[1];
@@ -732,10 +729,14 @@ void gpl_renderer_device::new_line(const rectangle &cliprect)
 	}
 }
 
-void gpl_renderer_device::draw_page(bool read_from_csspace, uint32_t palbank, const rectangle &cliprect, uint32_t scanline, int priority, uint16_t tilegfxdata_addr_msb, uint16_t tilegfxdata_addr, uint16_t *scrollregs, uint16_t *tilemapregs, address_space &spc, uint16_t *paletteram, uint16_t *scrollram, uint32_t which)
+void gpl_renderer_device::draw_page(bool read_from_csspace, uint32_t palbank, const rectangle &cliprect, uint32_t scanline, int priority, uint16_t tilegfxdata_addr_msb, uint16_t tilegfxdata_addr, uint16_t *scrollregs, uint16_t *tilemapregs, const uint16_t *tilemap_ptr_msb, address_space &spc, uint16_t *paletteram, uint16_t *scrollram, uint32_t which)
 {
 	const uint32_t attr = tilemapregs[0];
 	const uint32_t ctrl = tilemapregs[1];
+
+	// the upper bits of the tile and attribute map pointers come from Tx*_N_PTRH and Tx*_A_PTRH
+	const uint32_t tilemap_rambase = (uint32_t(tilemap_ptr_msb[0]) << 16) | tilemapregs[2];
+	const uint32_t exattributemap_rambase = (uint32_t(tilemap_ptr_msb[1]) << 16) | tilemapregs[3];
 
 	if (!(ctrl & 0x0008))
 	{
@@ -761,7 +762,7 @@ void gpl_renderer_device::draw_page(bool read_from_csspace, uint32_t palbank, co
 
 	if (ctrl & 0x0001) // Bitmap / Linemap mode! (basically screen width tile mode)
 	{
-		draw_linemap(read_from_csspace, cliprect, scanline, priority, tilegfxdata_addr_full, scrollregs, tilemapregs, spc, paletteram);
+		draw_linemap(read_from_csspace, cliprect, scanline, priority, tilegfxdata_addr_full, scrollregs, tilemapregs, tilemap_rambase, exattributemap_rambase, spc, paletteram);
 		return;
 	}
 
@@ -804,8 +805,6 @@ void gpl_renderer_device::draw_page(bool read_from_csspace, uint32_t palbank, co
 
 	const uint32_t xscroll = scrollregs[0];
 	const uint32_t yscroll = scrollregs[1];
-	const uint32_t tilemap_rambase = tilemapregs[2];
-	const uint32_t exattributemap_rambase = tilemapregs[3];
 	const int tile_width = (attr & 0x0030) >> 4;
 	const uint32_t tile_h = 8 << ((attr & 0x00c0) >> 6);
 	const uint32_t tile_w = 8 << (tile_width);

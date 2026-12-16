@@ -230,6 +230,7 @@ void gcm394_base_video_device::device_start()
 	save_item(NAME(m_tmap1_scroll));
 	save_item(NAME(m_tmap2_scroll));
 	save_item(NAME(m_tmap3_scroll));
+	save_item(NAME(m_tmap_ptr_msb));
 	save_item(NAME(m_707f));
 	save_item(NAME(m_703a_palettebank));
 	save_item(NAME(m_video_irq_enable));
@@ -270,6 +271,8 @@ void gcm394_base_video_device::device_reset()
 		m_tmap3_regs[i] = 0x0000;
 		m_tmap2_scroll[i] = 0x0000;
 		m_tmap3_scroll[i] = 0x0000;
+		m_tmap_ptr_msb[i][0] = 0x0000;
+		m_tmap_ptr_msb[i][1] = 0x0000;
 	}
 
 	for (int i = 0; i < 2; i++)
@@ -414,10 +417,10 @@ u32 gcm394_base_video_device::screen_update(screen_device &screen, bitmap_rgb32 
 
 		for (int i = 0; i < 4; i++)
 		{
-			m_renderer->draw_page(readfromcsspace, m_703a_palettebank, cliprect, scanline, i, m_page0_addr_msb, m_page0_addr_lsb, m_tmap0_scroll, m_tmap0_regs, mem, m_paletteram, m_rowscroll, 0);
-			m_renderer->draw_page(readfromcsspace, m_703a_palettebank, cliprect, scanline, i, m_page1_addr_msb, m_page1_addr_lsb, m_tmap1_scroll, m_tmap1_regs, mem, m_paletteram, m_rowscroll, 1);
-			m_renderer->draw_page(readfromcsspace, m_703a_palettebank, cliprect, scanline, i, m_page2_addr_msb, m_page2_addr_lsb, m_tmap2_scroll, m_tmap2_regs, mem, m_paletteram, m_rowscroll, 2);
-			m_renderer->draw_page(readfromcsspace, m_703a_palettebank, cliprect, scanline, i, m_page3_addr_msb, m_page3_addr_lsb, m_tmap3_scroll, m_tmap3_regs, mem, m_paletteram, m_rowscroll, 3);
+			m_renderer->draw_page(readfromcsspace, m_703a_palettebank, cliprect, scanline, i, m_page0_addr_msb, m_page0_addr_lsb, m_tmap0_scroll, m_tmap0_regs, m_tmap_ptr_msb[0], mem, m_paletteram, m_rowscroll, 0);
+			m_renderer->draw_page(readfromcsspace, m_703a_palettebank, cliprect, scanline, i, m_page1_addr_msb, m_page1_addr_lsb, m_tmap1_scroll, m_tmap1_regs, m_tmap_ptr_msb[1], mem, m_paletteram, m_rowscroll, 1);
+			m_renderer->draw_page(readfromcsspace, m_703a_palettebank, cliprect, scanline, i, m_page2_addr_msb, m_page2_addr_lsb, m_tmap2_scroll, m_tmap2_regs, m_tmap_ptr_msb[2], mem, m_paletteram, m_rowscroll, 2);
+			m_renderer->draw_page(readfromcsspace, m_703a_palettebank, cliprect, scanline, i, m_page3_addr_msb, m_page3_addr_lsb, m_tmap3_scroll, m_tmap3_regs, m_tmap_ptr_msb[3], mem, m_paletteram, m_rowscroll, 3);
 
 			m_renderer->draw_sprites(readfromcsspace, m_use_legacy_mode ? 2 : 1, m_703a_palettebank, highres, cliprect, scanline, i, sprites_addr, mem, m_paletteram, m_spriteram);
 		}
@@ -710,6 +713,22 @@ void gcm394_base_video_device::tmap3_tilebase_msb_w(u16 data)
 	LOGMASKED(LOG_GCM394_VIDEO, "%s:gcm394_base_video_device::tmap3_tilebase_msb_w %04x\n", machine().describe_context(), data);
 	m_page3_addr_msb = data;
 	LOGMASKED(LOG_GCM394_TMAP, "\t(unk_vid2 tilegfxbase is now %04x%04x)\n", m_page3_addr_msb, m_page3_addr_lsb);
+}
+
+// **************************************** tile and attribute map pointer upper bits *************************************************
+
+// Tx1_N_PTRH, Tx1_A_PTRH, Tx2_N_PTRH ... Tx4_A_PTRH, for maps outside the first 64K words (pixtube reads its spotlight
+// layer's tile map from ROM); they stay 0 on SoCs that do not map them
+
+u16 gcm394_base_video_device::tmap_ptr_msb_r(offs_t offset)
+{
+	return m_tmap_ptr_msb[offset >> 1][offset & 1];
+}
+
+void gcm394_base_video_device::tmap_ptr_msb_w(offs_t offset, u16 data)
+{
+	LOGMASKED(LOG_GCM394_TMAP, "%s:gcm394_base_video_device::tmap_ptr_msb_w Tx%d %s %04x\n", machine().describe_context(), (offset >> 1) + 1, (offset & 1) ? "A_PTRH" : "N_PTRH", data);
+	m_tmap_ptr_msb[offset >> 1][offset & 1] = data;
 }
 
 // **************************************** sprite control registers *************************************************

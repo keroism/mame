@@ -1924,12 +1924,7 @@ void generalplus_gpl951xx_device::gpspi_direct_internal_map(address_map &map)
 	// 7085 - STN_GTG_SEG
 	// 7086 - STN_GTG_COM
 	//
-	// 70b4 - Tx1_N_PTRH
-	// 70b5 - Tx1_A_PTRH
-	// 70b6 - Tx2_N_PTRH
-	// 70b7 - Tx2_A_PTRH
-	// 70b8 - Tx3_N_PTRH
-	// 70b9 - Tx3_A_PTRH
+	map(0x0070b4, 0x0070b9).rw(m_spg_video, FUNC(gcm394_base_video_device::tmap_ptr_msb_r), FUNC(gcm394_base_video_device::tmap_ptr_msb_w)); // 70b4 - Tx1_N_PTRH, Tx1_A_PTRH ... 70b9 - Tx3_A_PTRH
 	//
 	map(0x0070db, 0x0070db).w(FUNC(generalplus_gpl951xx_device::free_height_w)); // 70db - Free_Height
 	map(0x0070dc, 0x0070dc).w(FUNC(generalplus_gpl951xx_device::free_width_w)); // 70dc - Free_Width
