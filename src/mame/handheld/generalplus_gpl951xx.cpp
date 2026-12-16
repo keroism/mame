@@ -564,13 +564,16 @@ INPUT_PORTS_END
 static INPUT_PORTS_START( pixtube ) // three buttons and the pull and flick lever
 	PORT_INCLUDE(base)
 
-	// the game folds IOB1-3, IOB7 and IOC4-5 into one key word; the button
-	// names follow what they do in the date setting, and leaning the lever
-	// left lights the right tube, as the product description says it should
+	// the game folds IOB1-3, IOB7 and IOC4-5 into one key word; the three
+	// buttons under the screen change roles from screen to screen, so they are
+	// named by position (in the date setting the left one steps the field up,
+	// the middle one moves on to the next field and the right one goes back);
+	// leaning the lever left lights the right tube, as the product description
+	// says it should
 	PORT_MODIFY("IN1")
-	PORT_BIT( 0x0002, IP_ACTIVE_LOW,  IPT_BUTTON2 ) PORT_NAME("Increase")
-	PORT_BIT( 0x0004, IP_ACTIVE_HIGH, IPT_BUTTON1 ) PORT_NAME("Power / Select") // also the PWRKEY, hold to power on
-	PORT_BIT( 0x0008, IP_ACTIVE_LOW,  IPT_BUTTON3 ) PORT_NAME("Decrease")
+	PORT_BIT( 0x0002, IP_ACTIVE_LOW,  IPT_BUTTON2 ) PORT_NAME("Left Button")
+	PORT_BIT( 0x0004, IP_ACTIVE_HIGH, IPT_BUTTON1 ) PORT_NAME("Middle Button / Power") // also the PWRKEY, hold about two seconds to power on
+	PORT_BIT( 0x0008, IP_ACTIVE_LOW,  IPT_BUTTON3 ) PORT_NAME("Right Button")
 	PORT_BIT( 0x0080, IP_ACTIVE_LOW,  IPT_BUTTON4 ) PORT_NAME("Lever Pull") // power builds up while held, releasing flicks
 
 	PORT_MODIFY("IN2") // these read high while the lever leans that way
