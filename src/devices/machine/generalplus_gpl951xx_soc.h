@@ -111,6 +111,7 @@ private:
 	u16 spi_improve_r();
 	void spi_improve_w(u16 data);
 
+	u16 pm_ctrl_r();
 	void pm_ctrl_w(u16 data);
 
 	u16 tft_status_r();
@@ -276,6 +277,7 @@ private:
 	u16 m_keych_status2;
 
 	u16 m_sys_ctrl;
+	u16 m_pm_ctrl;
 	u16 m_clock_ctrl;
 	u16 m_cache_ctrl;
 

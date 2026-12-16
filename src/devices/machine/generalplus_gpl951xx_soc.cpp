@@ -352,9 +352,18 @@ void generalplus_gpl951xx_device::spi_improve_w(u16 data)
 
 // Other bits
 
+// P_PM_Ctrl - power on hold time, LVR level, over temperature and LDO
+// voltages; none of these have any effect here
+u16 generalplus_gpl951xx_device::pm_ctrl_r()
+{
+	LOGMASKED(LOG_OTHER, "%s: pm_ctrl_r\n", machine().describe_context());
+	return m_pm_ctrl;
+}
+
 void generalplus_gpl951xx_device::pm_ctrl_w(u16 data)
 {
-	LOGMASKED(LOG_SPIFC, "%s: pm_ctrl_w %04x\n", machine().describe_context(), data);
+	LOGMASKED(LOG_OTHER, "%s: pm_ctrl_w %04x\n", machine().describe_context(), data);
+	m_pm_ctrl = data;
 }
 
 u16 generalplus_gpl951xx_device::pllsel_r()
@@ -419,6 +428,7 @@ void generalplus_gpl951xx_device::device_start()
 	save_item(NAME(m_keych_status1));
 	save_item(NAME(m_keych_status2));
 	save_item(NAME(m_sys_ctrl));
+	save_item(NAME(m_pm_ctrl));
 	save_item(NAME(m_clock_ctrl));
 	save_item(NAME(m_cache_ctrl));
 	save_item(NAME(m_int_priority_1));
@@ -473,6 +483,7 @@ void generalplus_gpl951xx_device::device_reset()
 	m_keych_status2 = 0;
 	m_spi_bank = 0;
 	m_sys_ctrl = 0;
+	m_pm_ctrl = 0;
 	m_clock_ctrl = 0;
 	m_cache_ctrl = 0;
 	m_int_priority_1 = 0;
@@ -1760,7 +1771,7 @@ void generalplus_gpl951xx_device::gpspi_direct_internal_map(address_map &map)
 	// 7806 - Reset_Flag
 	map(0x007807, 0x007807).w(FUNC(generalplus_gpl951xx_device::clock_ctrl_w)); // 7807 - Clock_Ctrl
 	// 7808 - LVR_Ctrl
-	map(0x00780a, 0x00780a).w(FUNC(generalplus_gpl951xx_device::pm_ctrl_w)); // 7809 - PM_Ctrl
+	map(0x007809, 0x007809).rw(FUNC(generalplus_gpl951xx_device::pm_ctrl_r), FUNC(generalplus_gpl951xx_device::pm_ctrl_w)); // 7809 - PM_Ctrl
 	map(0x00780a, 0x00780a).w(FUNC(generalplus_gpl951xx_device::watchdog_ctrl_w)); // 780a - Watchdog_Ctrl
 	map(0x00780b, 0x00780b).nopw(); // Watchdog_Clear
 	// 780c - WAIT
