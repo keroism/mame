@@ -1,0 +1,146 @@
+<?xml version="1.0"?>
+<!--
+license:CC0-1.0
+
+The screen with the light tubes around it, after the product photos: the
+lever housing glows at the bottom right, the left tube runs from it along the
+bottom, up the left side and over to the top of the screen, and the right tube
+runs up the right side.  Each tube section is lit by one RGB LED; its red,
+green and blue are mixed additively from the tube_ledN.0, .1 and .2 outputs,
+which the game drives from 0 to about 0x60.
+
+For screenshots without the tubes use -snapview native, or select one of the
+standard screen views in the Video Options menu.
+-->
+<mamelayout version="2">
+	<element name="body">
+		<image>
+			<bounds x="0" y="0" width="208" height="232"/>
+			<data><![CDATA[
+				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 208 232">
+					<rect x="1" y="1" width="206" height="230" rx="26" fill="#241634"/>
+				</svg>
+			]]></data>
+		</image>
+	</element>
+
+	<!-- the unlit tubes -->
+	<element name="tubes">
+		<image>
+			<bounds x="0" y="0" width="208" height="232"/>
+			<data><![CDATA[
+				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 208 232">
+					<g fill="none" stroke="#9a88c0" stroke-opacity="0.3" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+						<path d="M166 210 H30 Q14 210 14 194 V30 Q14 14 30 14 H108 Q124 14 124 30 V34"/>
+						<path d="M192 194 V100 Q192 88 180 88 H168"/>
+					</g>
+					<rect x="166" y="196" width="36" height="28" rx="7" fill="#9a88c0" fill-opacity="0.3"/>
+				</svg>
+			]]></data>
+		</image>
+	</element>
+
+	<!-- the parts of the tubes each LED lights, drawn white to be tinted -->
+	<element name="seg0"> <!-- lever housing -->
+		<image>
+			<bounds x="0" y="0" width="208" height="232"/>
+			<data><![CDATA[
+				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 208 232">
+					<rect x="160" y="190" width="48" height="40" rx="12" fill="#ffffff" fill-opacity="0.3"/>
+					<rect x="166" y="196" width="36" height="28" rx="7" fill="#ffffff"/>
+				</svg>
+			]]></data>
+		</image>
+	</element>
+
+	<element name="seg1"> <!-- right tube, upper -->
+		<image>
+			<bounds x="0" y="0" width="208" height="232"/>
+			<data><![CDATA[
+				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 208 232">
+					<g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+						<path d="M192 141 V100 Q192 88 180 88 H168" stroke-width="16" stroke-opacity="0.3"/>
+						<path d="M192 141 V100 Q192 88 180 88 H168" stroke-width="8"/>
+					</g>
+				</svg>
+			]]></data>
+		</image>
+	</element>
+
+	<element name="seg2"> <!-- right tube, lower -->
+		<image>
+			<bounds x="0" y="0" width="208" height="232"/>
+			<data><![CDATA[
+				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 208 232">
+					<g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+						<path d="M192 194 V141" stroke-width="16" stroke-opacity="0.3"/>
+						<path d="M192 194 V141" stroke-width="8"/>
+					</g>
+				</svg>
+			]]></data>
+		</image>
+	</element>
+
+	<element name="seg3"> <!-- left tube, from the lever up the left side -->
+		<image>
+			<bounds x="0" y="0" width="208" height="232"/>
+			<data><![CDATA[
+				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 208 232">
+					<g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+						<path d="M166 210 H30 Q14 210 14 194 V112" stroke-width="16" stroke-opacity="0.3"/>
+						<path d="M166 210 H30 Q14 210 14 194 V112" stroke-width="8"/>
+					</g>
+				</svg>
+			]]></data>
+		</image>
+	</element>
+
+	<element name="seg4"> <!-- left tube, over the top to the screen -->
+		<image>
+			<bounds x="0" y="0" width="208" height="232"/>
+			<data><![CDATA[
+				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 208 232">
+					<g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+						<path d="M14 112 V30 Q14 14 30 14 H108 Q124 14 124 30 V34" stroke-width="16" stroke-opacity="0.3"/>
+						<path d="M14 112 V30 Q14 14 30 14 H108 Q124 14 124 30 V34" stroke-width="8"/>
+					</g>
+				</svg>
+			]]></data>
+		</image>
+	</element>
+
+	<view name="Light Tubes">
+		<element ref="body">
+			<bounds x="0" y="0" width="208" height="232"/>
+		</element>
+		<element ref="tubes">
+			<bounds x="0" y="0" width="208" height="232"/>
+		</element>
+
+		<repeat count="5">
+			<param name="i" start="0" increment="1"/>
+			<element ref="seg~i~" blend="add">
+				<animate name="tube_led~i~.0"/>
+				<bounds x="0" y="0" width="208" height="232"/>
+				<color state="0" red="0.0" green="0.0" blue="0.0"/>
+				<color state="96" red="1.0" green="0.0" blue="0.0"/>
+			</element>
+			<element ref="seg~i~" blend="add">
+				<animate name="tube_led~i~.1"/>
+				<bounds x="0" y="0" width="208" height="232"/>
+				<color state="0" red="0.0" green="0.0" blue="0.0"/>
+				<color state="96" red="0.0" green="1.0" blue="0.0"/>
+			</element>
+			<element ref="seg~i~" blend="add">
+				<animate name="tube_led~i~.2"/>
+				<bounds x="0" y="0" width="208" height="232"/>
+				<color state="0" red="0.0" green="0.0" blue="0.0"/>
+				<color state="96" red="0.0" green="0.0" blue="1.0"/>
+			</element>
+		</repeat>
+
+		<screen index="0">
+			<bounds x="40" y="34" width="128" height="128"/>
+		</screen>
+	</view>
+</mamelayout>

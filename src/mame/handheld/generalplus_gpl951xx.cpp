@@ -14,6 +14,7 @@
 #include "speaker.h"
 
 #include "bubltea.lh"
+#include "pixtube.lh"
 
 
 namespace {
@@ -45,7 +46,6 @@ public:
 	void dsgnpal(machine_config &config) ATTR_COLD;
 	void bftetris(machine_config &config) ATTR_COLD;
 	void pink218(machine_config &config) ATTR_COLD;
-	void pixtube(machine_config &config) ATTR_COLD;
 
 	void init_fif() ATTR_COLD;
 	void init_pink218() ATTR_COLD;
@@ -91,6 +91,54 @@ protected:
 	optional_ioport m_finger;
 
 	u16 m_iob_out = 0;
+};
+
+
+// The light tubes either side of the screen are lit by five RGB LEDs on an
+// unidentified chip on SPI0, selected by IOC12. The game only writes to it,
+// two bytes per access: the register with bit 7 set, then the value. The
+// game's LED table at 0x4f787 gives the red, green and blue register of each
+// LED, and it drives them from 0 to about 0x60. LED 0 sits in the lever
+// housing. A pull leaning left runs the light on through LEDs 2 and 1 and out
+// of the pipe drawn at the right edge of the screen, a pull leaning right
+// through LEDs 3 and 4 and out of the pipe at the top, which matches the
+// right tube running up the side and the left tube looping over the top in
+// the product photos.
+class pixtube_state : public generalplus_gpl951xx_game_state
+{
+public:
+	pixtube_state(const machine_config &mconfig, device_type type, const char *tag) :
+		generalplus_gpl951xx_game_state(mconfig, type, tag),
+		m_tube_led(*this, "tube_led%u.%u", 0U, 0U)
+	{
+	}
+
+	void pixtube(machine_config &config) ATTR_COLD;
+
+protected:
+	virtual void machine_start() override ATTR_COLD;
+	virtual void machine_reset() override ATTR_COLD;
+	virtual void device_post_load() override ATTR_COLD;
+
+private:
+	// red, green and blue registers of each LED
+	static constexpr u8 TUBE_LED_REGS[5][3] = {
+		{ 0x2d, 0x2e, 0x3e },
+		{ 0x1c, 0x1d, 0x1e },
+		{ 0x1f, 0x2b, 0x2c },
+		{ 0x2f, 0x33, 0x37 },
+		{ 0x3b, 0x3c, 0x3d } };
+
+	void portc_w(u16 data);
+	void tube_spi_w(u8 data);
+	void update_tube_leds();
+
+	output_finder<5, 3> m_tube_led; // .0 red, .1 green, .2 blue
+
+	u8 m_tube_regs[0x80];
+	bool m_tube_selected = false;
+	u8 m_tube_bytes = 0;
+	u8 m_tube_cmd = 0;
 };
 
 u32 generalplus_gpl951xx_game_state::bftetris_screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)
@@ -167,6 +215,72 @@ void generalplus_gpl951xx_game_state::machine_start()
 void generalplus_gpl951xx_game_state::machine_reset()
 {
 	m_maincpu->reset(); // reset CPU so vector gets read etc.
+}
+
+void pixtube_state::machine_start()
+{
+	generalplus_gpl951xx_game_state::machine_start();
+
+	save_item(NAME(m_tube_regs));
+	save_item(NAME(m_tube_selected));
+	save_item(NAME(m_tube_bytes));
+	save_item(NAME(m_tube_cmd));
+}
+
+void pixtube_state::machine_reset()
+{
+	generalplus_gpl951xx_game_state::machine_reset();
+
+	std::fill(std::begin(m_tube_regs), std::end(m_tube_regs), 0);
+	update_tube_leds();
+}
+
+void pixtube_state::device_post_load()
+{
+	update_tube_leds();
+}
+
+void pixtube_state::update_tube_leds()
+{
+	for (int led = 0; led < 5; led++)
+		for (int c = 0; c < 3; c++)
+			m_tube_led[led][c] = m_tube_regs[TUBE_LED_REGS[led][c]];
+}
+
+void pixtube_state::portc_w(u16 data)
+{
+	// IOC12 is the active low chip select of the LED chip
+	const bool selected = !BIT(data, 12);
+	if (selected && !m_tube_selected)
+		m_tube_bytes = 0;
+	m_tube_selected = selected;
+}
+
+void pixtube_state::tube_spi_w(u8 data)
+{
+	if (!m_tube_selected)
+		return;
+
+	if (m_tube_bytes == 0)
+	{
+		m_tube_cmd = data;
+	}
+	else if (m_tube_bytes == 1 && BIT(m_tube_cmd, 7))
+	{
+		const u8 reg = m_tube_cmd & 0x7f;
+		m_tube_regs[reg] = data;
+		for (int led = 0; led < 5; led++)
+			for (int c = 0; c < 3; c++)
+				if (TUBE_LED_REGS[led][c] == reg)
+					m_tube_led[led][c] = data;
+	}
+	else
+	{
+		logerror("LED chip: unexpected byte %02x after command %02x\n", data, m_tube_cmd);
+	}
+
+	if (m_tube_bytes < 0xff)
+		m_tube_bytes++;
 }
 
 // default port structure for debugging inputs
@@ -451,8 +565,8 @@ static INPUT_PORTS_START( pixtube ) // three buttons and the pull and flick leve
 	PORT_INCLUDE(base)
 
 	// the game folds IOB1-3, IOB7 and IOC4-5 into one key word; the button
-	// names follow what they do in the date setting, the lever direction is
-	// inferred from how the game steers with it
+	// names follow what they do in the date setting, and leaning the lever
+	// left lights the right tube, as the product description says it should
 	PORT_MODIFY("IN1")
 	PORT_BIT( 0x0002, IP_ACTIVE_LOW,  IPT_BUTTON2 ) PORT_NAME("Increase")
 	PORT_BIT( 0x0004, IP_ACTIVE_HIGH, IPT_BUTTON1 ) PORT_NAME("Power / Select") // also the PWRKEY, hold to power on
@@ -657,7 +771,7 @@ void generalplus_gpl951xx_game_state::bubltea(machine_config &config)
 	config.set_default_layout(layout_bubltea);
 }
 
-void generalplus_gpl951xx_game_state::pixtube(machine_config &config)
+void pixtube_state::pixtube(machine_config &config)
 {
 	dsgnpal(config);
 	m_screen->set_visarea(0, 128-1, 0, 128-1);
@@ -671,6 +785,11 @@ void generalplus_gpl951xx_game_state::pixtube(machine_config &config)
 
 	// the power key also reads back on IOB2, the game powers off when idle
 	m_maincpu->pwrkey_in().set_ioport("IN1").bit(2);
+
+	m_maincpu->portc_out().set(FUNC(pixtube_state::portc_w));
+	m_maincpu->spi0_tx().set(FUNC(pixtube_state::tube_spi_w));
+
+	config.set_default_layout(layout_pixtube);
 }
 
 
@@ -1042,4 +1161,4 @@ CONS( 2022, smkfrnd,      0,       0,      puni,   segapet2, generalplus_gpl951x
 
 CONS( 2022, chiikawa,     0,       0,      puni,   segapet2, generalplus_gpl951xx_game_state, empty_init, "Bandai", "Chiikawa to Issho (Japan)", MACHINE_NOT_WORKING | MACHINE_NO_SOUND )
 
-CONS( 2026, pixtube,      0,       0,      pixtube, pixtube, generalplus_gpl951xx_game_state, empty_init, "Takara Tomy", "PixTube (clear purple, Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND )
+CONS( 2026, pixtube,      0,       0,      pixtube, pixtube, pixtube_state,                   empty_init, "Takara Tomy", "PixTube (clear purple, Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND )
