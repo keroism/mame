@@ -822,6 +822,11 @@ void gpl_renderer_device::draw_page(bool read_from_csspace, uint32_t palbank, co
 	static const uint8_t s_blend_levels[4] = { 0x08, 0x10, 0x18, 0x20 };
 	uint8_t blendlevel = s_blend_levels[m_video_regs_2a & 3];
 
+	// pixtube sets bit 9 and then a 64 level blend for the layer in bits 15-10,
+	// like the blend level of extended sprites, which the drawing code takes as 5 bits
+	if (ctrl & 0x0200)
+		blendlevel = (ctrl >> 10) >> 1;
+
 	// good for gormiti, smartfp, wrlshunt, paccon, jak_totm, jak_s500, jak_gtg
 	uint32_t words_per_tile;
 
