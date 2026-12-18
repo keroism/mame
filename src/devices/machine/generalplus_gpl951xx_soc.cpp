@@ -2054,17 +2054,9 @@ u16 generalplus_gpl951xx_device::int_status3_r()
 	u16 ret = 0;
 	LOGMASKED(LOG_OTHER, "%s: generalplus_gpl951xx_device::int_status3_r\n", machine().describe_context());
 
-	if (m_timer_ctrl[7] & 0x8000)
-		ret |= 0x8000;
-
-	if (m_timer_ctrl[6] & 0x8000)
-		ret |= 0x4000;
-
-	if (m_timer_ctrl[1] & 0x8000)
-		ret |= 0x0200;
-
-	if (m_timer_ctrl[0] & 0x8000)
-		ret |= 0x0100;
+	for (int i = 0; i < 8; i++)
+		if (m_timer_ctrl[i] & 0x8000)
+			ret |= 0x0100 << i;
 
 	return ret;
 }
@@ -2671,15 +2663,15 @@ void generalplus_gpl951xx_device::update_interrupts(int state)
 		set_state_unsynced(UNSP_IRQ6_LINE, CLEAR_LINE);
 	}
 
-	if (((m_timer_ctrl[7] & 0x8000) && (m_timer_ctrl[7] & 0x4000)) ||
-		((m_timer_ctrl[6] & 0x8000) && (m_timer_ctrl[6] & 0x4000)) ||
-		((m_timer_ctrl[5] & 0x8000) && (m_timer_ctrl[5] & 0x4000)) ||
-		((m_timer_ctrl[4] & 0x8000) && (m_timer_ctrl[4] & 0x4000)) ||
-		((m_timer_ctrl[3] & 0x8000) && (m_timer_ctrl[3] & 0x4000)) ||
-		((m_timer_ctrl[2] & 0x8000) && (m_timer_ctrl[2] & 0x4000)) ||
-		((m_timer_ctrl[1] & 0x8000) && (m_timer_ctrl[1] & 0x4000)) ||
-		((m_timer_ctrl[0] & 0x8000) && (m_timer_ctrl[0] & 0x4000))
-		)
+	// the timers are serviced on IRQ4, unless the INT_Priority3 bit that
+	// matches their INT_Status3 bit promotes them to the FIQ (tamasmrt reads
+	// the microphone on Timer F's FIQ)
+	u16 timer_irqs = 0;
+	for (int i = 0; i < 8; i++)
+		if ((m_timer_ctrl[i] & 0xc000) == 0xc000)
+			timer_irqs |= 0x0100 << i;
+
+	if (timer_irqs & ~m_int_priority_3)
 	{
 		set_state_unsynced(UNSP_IRQ4_LINE, ASSERT_LINE);
 	}
@@ -2711,7 +2703,8 @@ void generalplus_gpl951xx_device::update_interrupts(int state)
 		set_state_unsynced(UNSP_IRQ0_LINE, CLEAR_LINE);
 	}
 
-	if ((cha_fifo_irq && (m_int_priority_1 & 0x0010)) || (chb_fifo_irq && (m_int_priority_1 & 0x0020)) || (rtc_irq && rtc_fiq))
+	if ((cha_fifo_irq && (m_int_priority_1 & 0x0010)) || (chb_fifo_irq && (m_int_priority_1 & 0x0020)) || (rtc_irq && rtc_fiq) ||
+		(timer_irqs & m_int_priority_3))
 	{
 		set_state_unsynced(UNSP_FIQ_LINE, ASSERT_LINE);
 	}
