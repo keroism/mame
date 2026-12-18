@@ -2251,6 +2251,18 @@ end
 
 ---------------------------------------------------
 --
+--@src/devices/machine/lis3dh.h,MACHINES["LIS3DH"] = true
+---------------------------------------------------
+
+if MACHINES["LIS3DH"] then
+	files {
+		MAME_DIR .. "src/devices/machine/lis3dh.cpp",
+		MAME_DIR .. "src/devices/machine/lis3dh.h",
+	}
+end
+
+---------------------------------------------------
+--
 --@src/devices/machine/locomo.h,MACHINES["LOCOMO"] = true
 ---------------------------------------------------
 
