@@ -438,6 +438,7 @@ void generalplus_gpl951xx_device::device_start()
 	save_item(NAME(m_sys_ctrl));
 	save_item(NAME(m_pm_ctrl));
 	save_item(NAME(m_powered_off));
+	save_item(NAME(m_halted));
 	save_item(NAME(m_clock_ctrl));
 	save_item(NAME(m_cache_ctrl));
 	save_item(NAME(m_int_priority_1));
@@ -520,6 +521,7 @@ void generalplus_gpl951xx_device::device_reset()
 	m_sys_ctrl = 0;
 	m_pm_ctrl = 0;
 	m_powered_off = false;
+	m_halted = false;
 	m_pwrkey_timer->adjust(attotime::never);
 	m_clock_ctrl = 0;
 	m_cache_ctrl = 0;
@@ -1704,14 +1706,25 @@ void generalplus_gpl951xx_device::key_change_enable2_w(u16 data)
 	m_keych_enable2 = data;
 }
 
+// as long as an enabled pin differs from the reference level the status
+// keeps asserting; punirune's sleep loop clears the status and re-reads it
+// within microseconds, an edge-only latch would always be lost
+u16 generalplus_gpl951xx_device::key_change_status1()
+{
+	const u16 live = (m_port_in[1]() ^ m_keych_ref[1]) & m_io_keyen[1];
+	return m_keych_status1 | ((live & 0x00ff) << 8);
+}
+
+u16 generalplus_gpl951xx_device::key_change_status2()
+{
+	const u16 live = (m_port_in[5]() ^ m_keych_ref[5]) & m_io_keyen[5];
+	return m_keych_status2 | live;
+}
+
 u16 generalplus_gpl951xx_device::key_change_status1_r()
 {
 	LOGMASKED(LOG_OTHER, "%s: generalplus_gpl951xx_device::key_change_status1_r\n", machine().describe_context());
-	// as long as an enabled pin differs from the reference level the status
-	// keeps asserting; punirune's sleep loop clears the status and re-reads it
-	// within microseconds, an edge-only latch would always be lost
-	const u16 live = (m_port_in[1]() ^ m_keych_ref[1]) & m_io_keyen[1];
-	return m_keych_status1 | ((live & 0x00ff) << 8);
+	return key_change_status1();
 }
 
 void generalplus_gpl951xx_device::key_change_status1_w(u16 data)
@@ -1723,8 +1736,7 @@ void generalplus_gpl951xx_device::key_change_status1_w(u16 data)
 u16 generalplus_gpl951xx_device::key_change_status2_r()
 {
 	LOGMASKED(LOG_OTHER, "%s: generalplus_gpl951xx_device::key_change_status2_r\n", machine().describe_context());
-	const u16 live = (m_port_in[5]() ^ m_keych_ref[5]) & m_io_keyen[5];
-	return m_keych_status2 | live;
+	return key_change_status2();
 }
 
 void generalplus_gpl951xx_device::key_change_status2_w(u16 data)
@@ -1754,6 +1766,49 @@ void generalplus_gpl951xx_device::sample_key_change()
 		else if (port == 5) // IOF
 			m_keych_status2 |= diff;
 		// key change behavior on the other ports is unobserved
+	}
+
+	halt_wake_check();
+}
+
+// Writing 500Ah to HALT stops the system clock until a low power event:
+// a timebase flag (the games enable timebases with their interrupts off
+// just to be woken), an enabled RTC interrupt, an external interrupt flag,
+// an armed key change or the power key. Interrupts from the parts the system
+// clock runs, like the video and the timers, don't wake it. The games halt
+// with interrupts off and look at the flags themselves on waking: tamasmrt
+// clears a stale accelerometer interrupt flag in standby, halts, and only
+// reads the accelerometer if the flag was raised while it was halted.
+void generalplus_gpl951xx_device::halt_w(u16 data)
+{
+	if (data != 0x500a)
+	{
+		LOGMASKED(LOG_OTHER, "%s: halt_w %04x\n", machine().describe_context(), data);
+		return;
+	}
+
+	if (!halt_wake_pending())
+	{
+		m_halted = true;
+		suspend(SUSPEND_REASON_HALT, true);
+	}
+}
+
+bool generalplus_gpl951xx_device::halt_wake_pending()
+{
+	return m_gpl_timebase->timebase_flag<0>() || m_gpl_timebase->timebase_flag<1>() || m_gpl_timebase->timebase_flag<2>() ||
+			m_rtc->irq_pending() ||
+			m_ext_irq ||
+			(key_change_status1() & m_keych_enable1) || (key_change_status2() & m_keych_enable2) ||
+			(!m_pwrkey_in.isunset() && m_pwrkey_in());
+}
+
+void generalplus_gpl951xx_device::halt_wake_check()
+{
+	if (m_halted && halt_wake_pending())
+	{
+		m_halted = false;
+		resume(SUSPEND_REASON_HALT);
 	}
 }
 
@@ -2247,7 +2302,7 @@ void generalplus_gpl951xx_device::gpspi_direct_internal_map(address_map &map)
 	map(0x00780a, 0x00780a).w(FUNC(generalplus_gpl951xx_device::watchdog_ctrl_w)); // 780a - Watchdog_Ctrl
 	map(0x00780b, 0x00780b).nopw(); // Watchdog_Clear
 	// 780c - WAIT
-	// 780d - HALT
+	map(0x00780d, 0x00780d).w(FUNC(generalplus_gpl951xx_device::halt_w)); // 780d - HALT
 	// 780e - unused
 	map(0x00780f, 0x00780f).r(FUNC(generalplus_gpl951xx_device::power_state_r)); // 780f - Power_State
 	map(0x007810, 0x007810).rw(FUNC(generalplus_gpl951xx_device::spi_bank_r), FUNC(generalplus_gpl951xx_device::spi_bank_w)); // 7810 - BankSwitch
@@ -2665,6 +2720,7 @@ void generalplus_gpl951xx_device::update_interrupts(int state)
 		set_state_unsynced(UNSP_FIQ_LINE, CLEAR_LINE);
 	}
 
+	halt_wake_check();
 }
 
 u16 generalplus_gpl951xx_device::read_space(offs_t offset)

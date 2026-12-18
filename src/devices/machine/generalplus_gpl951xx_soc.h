@@ -200,6 +200,12 @@ private:
 	u16 key_change_status2_r();
 	void key_change_status2_w(u16 data);
 	void sample_key_change();
+	u16 key_change_status1();
+	u16 key_change_status2();
+
+	void halt_w(u16 data);
+	bool halt_wake_pending();
+	void halt_wake_check();
 
 	template<int Port> void io_latch_w(u16 data);
 	template<int Port> u16 io_keyen_r();
@@ -336,6 +342,7 @@ private:
 	u16 m_sys_ctrl;
 	u16 m_pm_ctrl;
 	bool m_powered_off;
+	bool m_halted;
 	emu_timer *m_pwrkey_timer;
 	u16 m_clock_ctrl;
 	u16 m_cache_ctrl;
