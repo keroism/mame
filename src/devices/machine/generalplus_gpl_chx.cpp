@@ -318,7 +318,8 @@ void gpl_chx_device::process_cha_fifo()
 		m_cha_fifo_entries--;
 		m_cha_fifo_readpos++;
 		m_cha_fifo_readpos &= 0xf;
-		m_cha_output_cb(retdata);
+		// the DAC takes signed data, unsigned data is centred on 0x8000
+		m_cha_output_cb(BIT(m_cha_ctrl, 11) ? retdata : (retdata ^ 0x8000));
 	}
 	else
 	{
@@ -355,7 +356,8 @@ void gpl_chx_device::process_chb_fifo()
 		m_chb_fifo_entries--;
 		m_chb_fifo_readpos++;
 		m_chb_fifo_readpos &= 0xf;
-		m_chb_output_cb(retdata);
+		// CHB has no SIGNEN of its own, taken to follow CHA's
+		m_chb_output_cb(BIT(m_cha_ctrl, 11) ? retdata : (retdata ^ 0x8000));
 	}
 	else
 	{

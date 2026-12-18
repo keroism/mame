@@ -48,6 +48,15 @@ public:
 	auto spi0_tx() { return m_spi0_tx.bind(); }
 	auto spi0_rx() { return m_spi0_rx.bind(); }
 
+	// the I2C master's SCL and SDA outputs, and the SDA line as the slaves
+	// drive it (it reads high, pulled up, when nothing drives it low)
+	auto i2c_scl() { return m_i2c_scl_cb.bind(); }
+	auto i2c_sda() { return m_i2c_sda_cb.bind(); }
+	auto i2c_sda_in() { return m_i2c_sda_in_cb.bind(); }
+
+	// the external interrupt inputs
+	template <int N> void ext_w(int state);
+
 	auto i80_cmd_out() { return m_i80_cmd_out.bind(); }
 	auto i80_data_out() { return m_i80_data_out.bind(); }
 
@@ -71,6 +80,14 @@ public:
 	auto adc3_in() { return m_adc_in[3].bind(); }
 	auto adc4_in() { return m_adc_in[4].bind(); }
 	auto adc5_in() { return m_adc_in[5].bind(); }
+
+	// the reading of the internal LDOV50 channel, the V50 supply (normally the
+	// battery) through a quarter divider, 0x5555 for 4.0V
+	auto ldov50_in() { return m_ldov50_in.bind(); }
+
+	// the load a finger puts on each capacitive touch pad (by CTS channel),
+	// from 0 for none to 255 for a pad that counts 10% more
+	auto cts_in() { return m_cts_in.bind(); }
 
 	void recieve_spi_fifo_data(u8 data);
 
@@ -145,7 +162,17 @@ private:
 	template<int Timer> u16 timer_upcount_r();
 
 	u16 i2c_ctrl_r();
+	void i2c_ctrl_w(u16 data);
 	u16 i2c_status_r();
+	void i2c_status_w(u16 data);
+	void i2c_misc_w(u16 data);
+	void i2c_scl_out(int state);
+	void i2c_sda_out(int state);
+	int i2c_sda_r();
+	void i2c_send_start();
+	void i2c_send_stop();
+	int i2c_send_byte(u8 data);
+	u8 i2c_receive_byte(bool ack);
 
 	void dac_0_w(uint16_t data);
 	void dac_1_w(uint16_t data);
@@ -173,6 +200,12 @@ private:
 	u16 key_change_status2_r();
 	void key_change_status2_w(u16 data);
 	void sample_key_change();
+	u16 key_change_status1();
+	u16 key_change_status2();
+
+	void halt_w(u16 data);
+	bool halt_wake_pending();
+	void halt_wake_check();
 
 	template<int Port> void io_latch_w(u16 data);
 	template<int Port> u16 io_keyen_r();
@@ -231,6 +264,13 @@ private:
 	void madc_ctrl_w(u16 data);
 	u16 madc_data_r();
 
+	u16 cts_ctrl1_r();
+	void cts_ctrl1_w(u16 data);
+	u16 cts_status_r();
+	void cts_status_w(u16 data);
+	u16 cts_cnt_r();
+	bool cts_irq_pending() const;
+
 	void spi0_reset_fifos();
 	u16 spi0_ctrl_r();
 	void spi0_ctrl_w(u16 data);
@@ -262,12 +302,13 @@ private:
 	void free_width_w(u16 data);
 
 	inline u16 read_space(offs_t offset);
-	u16 audio_space_r(offs_t offset);
+	u16 flat_space_r(offs_t offset);
 	inline void write_space(offs_t offset, u16 data);
 
 	template<int Timer> TIMER_DEVICE_CALLBACK_MEMBER(timer_cb);
 
 	TIMER_DEVICE_CALLBACK_MEMBER(adc_timer_cb);
+	TIMER_DEVICE_CALLBACK_MEMBER(cts_timer_cb);
 	TIMER_DEVICE_CALLBACK_MEMBER(tft_transfer_cb);
 
 	u16 m_byteswap;
@@ -301,6 +342,7 @@ private:
 	u16 m_sys_ctrl;
 	u16 m_pm_ctrl;
 	bool m_powered_off;
+	bool m_halted;
 	emu_timer *m_pwrkey_timer;
 	u16 m_clock_ctrl;
 	u16 m_cache_ctrl;
@@ -325,6 +367,28 @@ private:
 
 	u16 m_madc_ctrl;
 	u16 m_madc_data;
+
+	u16 m_cts_ctrl1;
+	u16 m_cts_ch;
+	u16 m_cts_div;
+	u16 m_cts_cycle;
+	u16 m_cts_ctrl2;
+	u16 m_cts_status;
+	u16 m_cts_ctrl3;
+	u16 m_cts_cnt;
+
+	u16 m_i2c_ctrl;
+	u16 m_i2c_status;
+	u16 m_i2c_address;
+	u16 m_i2c_data;
+	u16 m_i2c_debounce;
+	u16 m_i2c_clk;
+	u16 m_i2c_misc;
+	int m_i2c_scl;
+	int m_i2c_sda;
+
+	u8 m_ext_in;
+	u16 m_ext_irq;
 
 	u16 m_spi0_ctrl;
 	u16 m_spi0_txstatus;
@@ -352,13 +416,20 @@ private:
 	devcb_write16::array<6> m_port_out;
 
 	devcb_read16::array<6> m_adc_in;
+	devcb_read16 m_ldov50_in;
+	devcb_read8 m_cts_in;
 
 	devcb_write8 m_spi0_tx;
 	devcb_read8 m_spi0_rx;
 
+	devcb_write_line m_i2c_scl_cb;
+	devcb_write_line m_i2c_sda_cb;
+	devcb_read_line m_i2c_sda_in_cb;
+
 	// devices
 	required_device_array<timer_device, 8> m_timer;
 	required_device<timer_device> m_adc_timer;
+	required_device<timer_device> m_cts_timer;
 	required_device<timer_device> m_tft_timer;
 	required_device<gpl951xx_rtc_device> m_rtc;
 	required_device<gpl_chx_device> m_gpl_chx;

@@ -15,6 +15,7 @@ public:
 	auto updateirqs_callback() { return m_updateirqs_cb.bind(); }
 
 	template <u16 Timer> bool timebase_irq_flag() { return ((m_timebase_ctrl[Timer] & 0x8000) && (m_timebase_ctrl[Timer] & 0x4000)) ? true : false; }
+	template <u16 Timer> bool timebase_flag() const { return BIT(m_timebase_ctrl[Timer], 15); }
 
 	u16 timebasea_ctrl_r();
 	u16 timebaseb_ctrl_r();

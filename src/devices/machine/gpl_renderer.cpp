@@ -65,6 +65,8 @@ void gpl_renderer_device::device_start()
 
 	// new GPL features
 	save_item(NAME(m_video_regs_7f));
+	save_item(NAME(m_free_width));
+	save_item(NAME(m_free_height));
 }
 
 void gpl_renderer_device::device_reset()
@@ -89,6 +91,8 @@ void gpl_renderer_device::device_reset()
 
 	// new GPL features
 	m_video_regs_7f = 0x0000;
+	m_free_width = 0;
+	m_free_height = 0;
 }
 
 
@@ -518,8 +522,15 @@ void gpl_renderer_device::draw_sprite(bool read_from_csspace, int extended_sprit
 	// TODO: only applies in QVGA mode, not VGA mode
 	if (!(m_video_regs_42 & 0x0002))
 	{
-		x = ((screenwidth/2) + x) - tile_w / 2;
-		y = ((screenheight/2) - y) - (tile_h / 2);
+		// With a free frame size the origin is in the middle of the width and
+		// on the bottom line. tamasmrt, the only game seen using centre
+		// coordinates with it, offsets its sprites for an origin at (64, 127)
+		// on its 128x128 frame, and its full screen pictures, four 64x64
+		// sprites, only cover the whole screen that way.
+		const int center_x = m_free_width ? (m_free_width / 2) : (screenwidth / 2);
+		const int center_y = m_free_height ? (m_free_height - 1) : (screenheight / 2);
+		x = (center_x + x) - tile_w / 2;
+		y = (center_y - y) - (tile_h / 2);
 	}
 
 	// Y position bits 15:10 hold the per-sprite zoom level when zooming is enabled
