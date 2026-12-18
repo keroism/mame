@@ -55,6 +55,11 @@ public:
 	void set_video_reg_7f(uint16_t val) { m_video_regs_7f = val; }
 	uint16_t get_video_reg_7f() { return m_video_regs_7f; }
 
+	// PPU frame size for screens other than QVGA and VGA (GPL951 Free_Width
+	// and Free_Height), 0 when not set
+	void set_free_width(uint16_t val) { m_free_width = val; }
+	void set_free_height(uint16_t val) { m_free_height = val; }
+
 protected:
 	gpl_renderer_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, uint32_t clock);
 
@@ -96,6 +101,9 @@ private:
 	uint16_t m_video_regs_42;
 
 	uint16_t m_video_regs_7f; // new on GPL renderer
+
+	uint16_t m_free_width;
+	uint16_t m_free_height;
 
 	uint32_t m_ycmp_table[480];
 

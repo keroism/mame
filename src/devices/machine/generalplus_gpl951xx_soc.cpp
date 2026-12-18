@@ -1019,14 +1019,18 @@ void generalplus_gpl951xx_device::tft_h_show_end_w(u16 data)
 	LOGMASKED(LOG_TFT, "%s: tft_h_show_end_w %04x\n", machine().describe_context(), data);
 }
 
+// the PPU frame size for panels other than QVGA, only noticeable in sprite
+// centre coordinates, as the other layers draw from the top left corner
 void generalplus_gpl951xx_device::free_height_w(u16 data)
 {
 	LOGMASKED(LOG_TFT, "%s: free_height_w %04x\n", machine().describe_context(), data);
+	m_spg_video->set_free_height(data);
 }
 
 void generalplus_gpl951xx_device::free_width_w(u16 data)
 {
 	LOGMASKED(LOG_TFT, "%s: free_width_w %04x\n", machine().describe_context(), data);
+	m_spg_video->set_free_width(data);
 }
 
 //

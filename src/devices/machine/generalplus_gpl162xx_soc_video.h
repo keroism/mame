@@ -133,6 +133,9 @@ public:
 	void ppu_enable_w(u16 data);
 	bool ppu_enabled() const { return bool(m_707f & 0x0001); }
 
+	void set_free_width(u16 data) { m_renderer->set_free_width(data); }
+	void set_free_height(u16 data) { m_renderer->set_free_height(data); }
+
 	void tv_saturation_w(u16 data);
 	void tv_hue_w(u16 data);
 	void tv_brightness_w(u16 data);
