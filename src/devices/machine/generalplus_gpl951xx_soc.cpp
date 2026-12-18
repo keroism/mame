@@ -2371,14 +2371,15 @@ u16 generalplus_gpl951xx_device::read_space(offs_t offset)
 	return val;
 }
 
-u16 generalplus_gpl951xx_device::audio_space_r(offs_t offset)
+u16 generalplus_gpl951xx_device::flat_space_r(offs_t offset)
 {
-	// The SPU's wave addresses follow the CPU's view of the flash (the
-	// directly mapped area with its seamless continuation above 0x200000),
-	// but the fetches happen on the SPU's own bus and must not be affected
-	// by the CPU's bank register, so resolve the flash portion here.
-	// Addresses below the flash fall through so envelope data can come
-	// from RAM.
+	// The SPU and the system DMA see the flash as one flat area starting at
+	// 0x9000, like the CPU's directly mapped area with its seamless
+	// continuation above 0x200000, but on their own buses, so they aren't
+	// affected by the CPU's bank register and they reach past the end of the
+	// CPU's address space (tamasmrt reads its save back from the end of its
+	// 16MB flash by DMA from 0x807000). Addresses below the flash fall
+	// through, so envelope data and DMA sources can be in RAM.
 	if (offset >= 0x9000 && m_spiregion)
 	{
 		const offs_t flashword = offset - 0x9000;
@@ -2416,7 +2417,7 @@ void generalplus_gpl951xx_device::device_add_mconfig(machine_config &config)
 {
 	SUNPLUS_GCM394_AUDIO(config, m_spg_audio, DERIVED_CLOCK(1, 1));
 	m_spg_audio->write_irq_callback().set(FUNC(generalplus_gpl951xx_device::audioirq_w));
-	m_spg_audio->space_read_callback().set(FUNC(generalplus_gpl951xx_device::audio_space_r));
+	m_spg_audio->space_read_callback().set(FUNC(generalplus_gpl951xx_device::flat_space_r));
 	m_spg_audio->add_route(0, *this, 1.0, 0);
 	m_spg_audio->add_route(1, *this, 1.0, 1);
 
@@ -2425,7 +2426,7 @@ void generalplus_gpl951xx_device::device_add_mconfig(machine_config &config)
 	DAC_16BIT_R2R_TWOS_COMPLEMENT(config, m_dac1, 0).add_route(0, *this, 1.0, 1);
 
 	GPL_DMA(config, m_gpl_dma);
-	m_gpl_dma->space_read_callback().set(FUNC(generalplus_gpl951xx_device::read_space));
+	m_gpl_dma->space_read_callback().set(FUNC(generalplus_gpl951xx_device::flat_space_r));
 	m_gpl_dma->space_write_callback().set(FUNC(generalplus_gpl951xx_device::write_space));
 
 	GPL_CHX(config, m_gpl_chx);
