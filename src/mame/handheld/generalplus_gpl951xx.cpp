@@ -15,6 +15,7 @@
 
 #include "bubltea.lh"
 #include "pixtube.lh"
+#include "tamasmrt.lh"
 
 
 namespace {
@@ -139,6 +140,38 @@ private:
 	bool m_tube_selected = false;
 	u8 m_tube_bytes = 0;
 	u8 m_tube_cmd = 0;
+};
+
+
+// The Tamasma card slot takes cards with an SPI flash on SPI0, selected by
+// IOC12. IOC10 switches the card supply on while low, and IOC9 detects a card.
+// With the slot empty IOC9 floats and reads its own pull resistor (the game
+// checks it with the pull-up and later with the pull-down), and IOC12 reads
+// high only while the slot is powered, as it is pulled up from the switched
+// supply; the game waits for that after switching the slot on and off.
+class tamasmrt_state : public generalplus_gpl951xx_game_state
+{
+public:
+	tamasmrt_state(const machine_config &mconfig, device_type type, const char *tag) :
+		generalplus_gpl951xx_game_state(mconfig, type, tag),
+		m_touch(*this, "TOUCH")
+	{
+	}
+
+	void tamasmrt(machine_config &config) ATTR_COLD;
+
+protected:
+	virtual void machine_start() override ATTR_COLD;
+	virtual void machine_reset() override ATTR_COLD;
+
+private:
+	u16 portc_r();
+	void portc_w(u16 data);
+	u8 cts_r(offs_t channel);
+
+	required_ioport m_touch;
+
+	u16 m_portc_out = 0;
 };
 
 u32 generalplus_gpl951xx_game_state::bftetris_screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)
@@ -281,6 +314,45 @@ void pixtube_state::tube_spi_w(u8 data)
 
 	if (m_tube_bytes < 0xff)
 		m_tube_bytes++;
+}
+
+void tamasmrt_state::machine_start()
+{
+	generalplus_gpl951xx_game_state::machine_start();
+
+	save_item(NAME(m_portc_out));
+}
+
+void tamasmrt_state::machine_reset()
+{
+	generalplus_gpl951xx_game_state::machine_reset();
+
+	m_portc_out = 0;
+}
+
+u16 tamasmrt_state::portc_r()
+{
+	u16 data = m_io[2]->read() & ~0x1200;
+
+	if (BIT(m_portc_out, 9)) // card detect, floating with the slot empty
+		data |= 0x0200;
+	if (!BIT(m_portc_out, 10)) // card chip select, pulled up from the switched supply
+		data |= 0x1000;
+
+	return data;
+}
+
+void tamasmrt_state::portc_w(u16 data)
+{
+	m_portc_out = data;
+}
+
+u8 tamasmrt_state::cts_r(offs_t channel)
+{
+	// the touch pads are on CTS channels 8 to 11
+	if (channel < 8 || channel > 11)
+		return 0;
+	return BIT(m_touch->read(), channel - 8) ? 0xff : 0x00;
 }
 
 // default port structure for debugging inputs
@@ -586,6 +658,32 @@ static INPUT_PORTS_START( pixtube ) // three buttons and the pull and flick leve
 	PORT_CONFSETTING(      0x0000, "Empty" )
 INPUT_PORTS_END
 
+static INPUT_PORTS_START( tamasmrt )
+	PORT_INCLUDE(base)
+
+	PORT_MODIFY("IN1")
+	PORT_BIT( 0x0004, IP_ACTIVE_LOW, IPT_BUTTON1 ) PORT_NAME("Button / Power")
+
+	// the touch screen senses a quarter of the screen with each of its four
+	// pads, the screens put their controls in the corners to match (in the
+	// date setting the top left pad steps the value down, the top right one
+	// up, the bottom left one confirms and the bottom right one goes back);
+	// the layout lets a click on the screen touch the quarter clicked
+	PORT_START("TOUCH") // by CTS channel, from 8
+	PORT_BIT( 0x04, IP_ACTIVE_HIGH, IPT_BUTTON2 ) PORT_NAME("Touch Top Left")
+	PORT_BIT( 0x02, IP_ACTIVE_HIGH, IPT_BUTTON3 ) PORT_NAME("Touch Top Right")
+	PORT_BIT( 0x08, IP_ACTIVE_HIGH, IPT_BUTTON4 ) PORT_NAME("Touch Bottom Left")
+	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_BUTTON5 ) PORT_NAME("Touch Bottom Right")
+
+	// read through the SoC's internal LDOV50 channel; the game warns from
+	// about 3.4V and saves and powers off when the battery is flat
+	PORT_START("BATTERY")
+	PORT_CONFNAME( 0xffff, 0x5555, "Battery Level" )
+	PORT_CONFSETTING(      0x5555, "Normal (4.0V)" )
+	PORT_CONFSETTING(      0x4800, "Low (3.4V)" )
+	PORT_CONFSETTING(      0x4000, "Empty (3.0V)" )
+INPUT_PORTS_END
+
 static INPUT_PORTS_START( dsgnpal )
 	PORT_INCLUDE(base)
 
@@ -748,6 +846,26 @@ void generalplus_gpl951xx_game_state::puni(machine_config &config)
 	dsgnpal(config);
 	m_screen->set_visarea(0, 128-1, 0, 128-1);
 	m_screen->set_physical_aspect(1, 1);
+}
+
+void tamasmrt_state::tamasmrt(machine_config &config)
+{
+	puni(config);
+
+	// the game reads the flash ID and only accepts 16MB parts (Macronix
+	// 0xc218, GigaDevice 0xc818, Fudan 0xa118, plus 0xa117), it stops with
+	// the watchdog cleared forever on any other ID
+	m_genspi->set_jedec_capacity(0x18);
+
+	m_maincpu->portc_in().set(FUNC(tamasmrt_state::portc_r));
+	m_maincpu->portc_out().set(FUNC(tamasmrt_state::portc_w));
+	m_maincpu->ldov50_in().set_ioport("BATTERY");
+	m_maincpu->cts_in().set(FUNC(tamasmrt_state::cts_r));
+
+	// the button reads back on IOB2 as well
+	m_maincpu->pwrkey_in().set_ioport("IN1").bit(2).invert();
+
+	config.set_default_layout(layout_tamasmrt);
 }
 
 void generalplus_gpl951xx_game_state::i80_panel(machine_config &config)
@@ -1100,8 +1218,8 @@ CONS(2020, pixlstar, 0,        0, pixlstar, base, generalplus_gpl951xx_game_stat
 
 CONS(2022, kenshino, 0,        0, puni, base, generalplus_gpl951xx_game_state, empty_init, "Takara Tomy", "Kenshi No Michi (Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
 
-CONS(2021, tamasmrt,  0,        0, puni, base, generalplus_gpl951xx_game_state, empty_init, "Bandai", "Tamagotchi Smart (Japan, set 1)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
-CONS(2021, tamasmrta, tamasmrt, 0, puni, base, generalplus_gpl951xx_game_state, empty_init, "Bandai", "Tamagotchi Smart (Japan, set 2)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
+CONS(2021, tamasmrt,  0,        0, tamasmrt, tamasmrt, tamasmrt_state, empty_init, "Bandai", "Tamagotchi Smart (Japan, set 1)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
+CONS(2021, tamasmrta, tamasmrt, 0, tamasmrt, tamasmrt, tamasmrt_state, empty_init, "Bandai", "Tamagotchi Smart (Japan, set 2)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
 
 CONS(2021, teriermn,  0,        0, puni, base, generalplus_gpl951xx_game_state, empty_init, "Bandai", "Terriermon (Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
 

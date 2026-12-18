@@ -1,0 +1,79 @@
+<?xml version="1.0"?>
+<!--
+license:CC0-1.0
+
+The touch screen senses each quarter of the screen with its own pad, so
+clicking a quarter of the emulated screen touches it.  The button is on the
+right side of the case.
+-->
+<mamelayout version="2">
+	<element name="body">
+		<image>
+			<bounds x="0" y="0" width="160" height="160"/>
+			<data><![CDATA[
+				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+					<rect x="1" y="1" width="158" height="158" rx="30" fill="#2b2a33"/>
+					<rect x="12" y="12" width="136" height="136" rx="10" fill="#141418"/>
+				</svg>
+			]]></data>
+		</image>
+	</element>
+
+	<element name="button">
+		<image state="0">
+			<data><![CDATA[
+				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 44">
+					<rect x="0" y="0" width="10" height="44" rx="4" fill="#bdb8ca"/>
+				</svg>
+			]]></data>
+		</image>
+		<image state="1">
+			<data><![CDATA[
+				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 44">
+					<rect x="0" y="0" width="10" height="44" rx="4" fill="#87829a"/>
+				</svg>
+			]]></data>
+		</image>
+	</element>
+
+	<!-- clickable but not drawn, the game shows its own touch feedback -->
+	<element name="touch">
+		<rect><color alpha="0"/></rect>
+	</element>
+
+	<group name="touchscreen">
+		<screen index="0">
+			<bounds x="0" y="0" width="128" height="128"/>
+		</screen>
+		<element ref="touch" inputtag="TOUCH" inputmask="0x04">
+			<bounds x="0" y="0" width="64" height="64"/>
+		</element>
+		<element ref="touch" inputtag="TOUCH" inputmask="0x02">
+			<bounds x="64" y="0" width="64" height="64"/>
+		</element>
+		<element ref="touch" inputtag="TOUCH" inputmask="0x08">
+			<bounds x="0" y="64" width="64" height="64"/>
+		</element>
+		<element ref="touch" inputtag="TOUCH" inputmask="0x01">
+			<bounds x="64" y="64" width="64" height="64"/>
+		</element>
+	</group>
+
+	<view name="Device">
+		<element ref="button" inputtag="IN1" inputmask="0x0004">
+			<bounds x="154" y="58" width="10" height="44"/>
+		</element>
+		<element ref="body">
+			<bounds x="0" y="0" width="160" height="160"/>
+		</element>
+		<group ref="touchscreen">
+			<bounds x="16" y="16" width="128" height="128"/>
+		</group>
+	</view>
+
+	<view name="Screen">
+		<group ref="touchscreen">
+			<bounds x="0" y="0" width="128" height="128"/>
+		</group>
+	</view>
+</mamelayout>
