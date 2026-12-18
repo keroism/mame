@@ -7,6 +7,8 @@
 #include "emu.h"
 #include "generic_spi_flash.h"
 
+#include <algorithm>
+
 #define LOG_SPI (1U << 1)
 
 #define VERBOSE     (0)
@@ -138,6 +140,15 @@ void generic_spi_flash_device::get_command(u8 data)
 		// TODO: Model the volatile status-register write-enable latch when
 		// software depends on it.  Current users write an already-zero status.
 		LOGMASKED(LOG_SPI, "Accept volatile status register write enable\n");
+		m_spi_state = READY_FOR_COMMAND;
+	}
+	else if (data == COMMAND_60_CE || data == COMMAND_C7_CE)
+	{
+		// there's no chip select to wait for, so the erase is done at once
+		LOGMASKED(LOG_SPI, "Set SPI to CE (Chip Erase)\n");
+		if ((m_spi_statusreg & 0x02) && m_spiptr)
+			std::fill_n(m_spiptr, m_length, 0xff);
+		m_spi_statusreg &= ~0x02;
 		m_spi_state = READY_FOR_COMMAND;
 	}
 	else if (data == COMMAND_66_ENABLE_RESET)
@@ -368,12 +379,19 @@ void generic_spi_flash_device::process_write_command(u8 data)
 	}
 }
 
+// there's no chip select to wait for, so the 4KB sector is erased as soon as
+// its address is in
 void generic_spi_flash_device::process_sector_erase_command(u8 data)
 {
 	if (collect_address(data))
 	{
 		if (m_spi_state_step == m_addr_length)
+		{
 			LOGMASKED(LOG_SPI, "SPI set to Erase Sector with address %08x\n", m_spi_addr);
+			if ((m_spi_statusreg & 0x02) && m_spiptr)
+				std::fill_n(m_spiptr + (m_spi_addr & (m_length - 1) & ~0xfff), std::min<size_t>(m_length, 0x1000), 0xff);
+			m_spi_statusreg &= ~0x02;
+		}
 		return;
 	}
 

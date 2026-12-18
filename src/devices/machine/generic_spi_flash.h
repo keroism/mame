@@ -78,6 +78,8 @@ private:
 		COMMAND_35_RDSR2 = 0x35,
 		COMMAND_50_VSR_WREN = 0x50,
 
+		COMMAND_60_CE = 0x60,
+
 		COMMAND_66_ENABLE_RESET = 0x66,
 
 		COMMAND_90_REMS = 0x90,
@@ -90,6 +92,8 @@ private:
 
 		COMMAND_B7_EN4B = 0xb7,
 		COMMAND_B9_DP = 0xb9,
+
+		COMMAND_C7_CE = 0xc7,
 
 		COMMAND_E9_EX4B = 0xe9,
 
