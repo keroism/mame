@@ -89,6 +89,10 @@ public:
 	// from 0 for none to 255 for a pad that counts 10% more
 	auto cts_in() { return m_cts_in.bind(); }
 
+	// the microphone input, read by each conversion of the MIC ADC as a signed
+	// 16-bit sample
+	auto mic_in() { return m_mic_in.bind(); }
+
 	void recieve_spi_fifo_data(u8 data);
 
 	IRQ_CALLBACK_MEMBER(irq_vector_cb);
@@ -264,6 +268,10 @@ private:
 	void madc_ctrl_w(u16 data);
 	u16 madc_data_r();
 
+	u16 micadc_r(offs_t offset);
+	void micadc_w(offs_t offset, u16 data);
+	void micadc_convert();
+
 	u16 cts_ctrl1_r();
 	void cts_ctrl1_w(u16 data);
 	u16 cts_status_r();
@@ -368,6 +376,12 @@ private:
 	u16 m_madc_ctrl;
 	u16 m_madc_data;
 
+	u16 m_micadc_regs[16];
+	u16 m_micadc_fifo[8];
+	u8 m_micadc_fifo_head;
+	u8 m_micadc_fifo_count;
+	u16 m_micadc_data;
+
 	u16 m_cts_ctrl1;
 	u16 m_cts_ch;
 	u16 m_cts_div;
@@ -418,6 +432,7 @@ private:
 	devcb_read16::array<6> m_adc_in;
 	devcb_read16 m_ldov50_in;
 	devcb_read8 m_cts_in;
+	devcb_read16 m_mic_in;
 
 	devcb_write8 m_spi0_tx;
 	devcb_read8 m_spi0_rx;
