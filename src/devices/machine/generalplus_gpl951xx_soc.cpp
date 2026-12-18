@@ -449,6 +449,11 @@ void generalplus_gpl951xx_device::device_start()
 	save_item(NAME(m_tft_rgb_ctrl));
 	save_item(NAME(m_madc_ctrl));
 	save_item(NAME(m_madc_data));
+	save_item(NAME(m_micadc_regs));
+	save_item(NAME(m_micadc_fifo));
+	save_item(NAME(m_micadc_fifo_head));
+	save_item(NAME(m_micadc_fifo_count));
+	save_item(NAME(m_micadc_data));
 	save_item(NAME(m_cts_ctrl1));
 	save_item(NAME(m_cts_ch));
 	save_item(NAME(m_cts_div));
@@ -531,6 +536,12 @@ void generalplus_gpl951xx_device::device_reset()
 	m_misc_int_ctrl = 0;
 	m_pllchange = 0;
 	m_tft_rgb_ctrl = 0;
+
+	std::fill(std::begin(m_micadc_regs), std::end(m_micadc_regs), 0);
+	std::fill(std::begin(m_micadc_fifo), std::end(m_micadc_fifo), 0);
+	m_micadc_fifo_head = 0;
+	m_micadc_fifo_count = 0;
+	m_micadc_data = 0;
 
 	m_cts_timer->adjust(attotime::never);
 	m_cts_ctrl1 = 0;
@@ -1250,6 +1261,8 @@ template<int Timer>
 TIMER_DEVICE_CALLBACK_MEMBER(generalplus_gpl951xx_device::timer_cb)
 {
 	m_timer_ctrl[Timer] |= 0x8000;
+	if (Timer == 5 && BIT(m_micadc_regs[0], 7))
+		micadc_convert();
 	update_interrupts(1);
 
 	if (Timer == 6)
@@ -1359,6 +1372,86 @@ u16 generalplus_gpl951xx_device::madc_data_r()
 {
 	LOGMASKED(LOG_ADC, "%s: madc_data_r\n", machine().describe_context());
 	return m_madc_data;
+}
+
+
+// MIC ADC - the microphone's converter, with an 8 sample FIFO. Timer F's
+// overflow starts each conversion: tamasmrt runs Timer F at 8kHz, with its
+// interrupt off, to listen through the FIFO, and at 48kHz on the FIQ to
+// read one sample a tick.
+//
+// 79b0  MICADC_Setup   bit 7 enables the conversions (tamasmrt sets it to
+//                      start listening and clears it to stop)
+// 79b1  MICGAIN_Ctrl
+// 79b3  ASMICADC_Ctrl  bit 15 is the FIFO full flag (write 1 to clear),
+//                      bit 14 enables its interrupt, on IRQ1
+// 79b4  ASMICDAC_Data  the oldest sample in the FIFO, signed
+// 79b5  MICAGC_UpThres
+// 79b7  MICADC_SH_WAIT
+// 79b8  MICADC_DataMAX
+// 79b9  MICADC_DataMIN
+// 79ba  MICADC_FLAG
+// 79bb  MICADC_GAIN
+// 79bc  MICAGC_Ctrl
+// 79bd  MICAGC_Time
+// 79be  MICAGC_Enable
+// 79bf  MICAGC_Status
+//
+// tamasmrt reads the FIFO eight times to flush it before it listens, so
+// starting and stopping the conversions leaves the FIFO as it is. The other
+// registers are only stored: the microphone is taken as it comes, without
+// the gain or the AGC.
+
+u16 generalplus_gpl951xx_device::micadc_r(offs_t offset)
+{
+	if (offset == 0x4)
+	{
+		// reading an empty FIFO repeats the last sample
+		if (!m_micadc_fifo_count)
+			return m_micadc_data;
+
+		const u16 data = m_micadc_fifo[m_micadc_fifo_head];
+		if (!machine().side_effects_disabled())
+		{
+			m_micadc_data = data;
+			m_micadc_fifo_head = (m_micadc_fifo_head + 1) & 7;
+			m_micadc_fifo_count--;
+		}
+		return data;
+	}
+
+	return m_micadc_regs[offset];
+}
+
+void generalplus_gpl951xx_device::micadc_w(offs_t offset, u16 data)
+{
+	LOGMASKED(LOG_ADC, "%s: micadc_w %04x %04x\n", machine().describe_context(), 0x79b0 + offset, data);
+
+	switch (offset)
+	{
+	case 0x3:
+		m_micadc_regs[offset] = (m_micadc_regs[offset] & ~data & 0x8000) | (data & 0x7fff);
+		update_interrupts(1);
+		break;
+
+	case 0x4:
+		break;
+
+	default:
+		m_micadc_regs[offset] = data;
+		break;
+	}
+}
+
+void generalplus_gpl951xx_device::micadc_convert()
+{
+	// a sample that finds the FIFO full is lost
+	if (m_micadc_fifo_count == 8)
+		return;
+
+	m_micadc_fifo[(m_micadc_fifo_head + m_micadc_fifo_count) & 7] = m_mic_in();
+	if (++m_micadc_fifo_count == 8)
+		m_micadc_regs[0x3] |= 0x8000;
 }
 
 
@@ -2018,6 +2111,9 @@ u16 generalplus_gpl951xx_device::int_status2_r()
 	if (m_rtc->irq_pending())
 		ret |= 0x0002;
 
+	if (BIT(m_micadc_regs[0x3], 15))
+		ret |= 0x0001;
+
 	return ret;
 }
 
@@ -2054,17 +2150,9 @@ u16 generalplus_gpl951xx_device::int_status3_r()
 	u16 ret = 0;
 	LOGMASKED(LOG_OTHER, "%s: generalplus_gpl951xx_device::int_status3_r\n", machine().describe_context());
 
-	if (m_timer_ctrl[7] & 0x8000)
-		ret |= 0x8000;
-
-	if (m_timer_ctrl[6] & 0x8000)
-		ret |= 0x4000;
-
-	if (m_timer_ctrl[1] & 0x8000)
-		ret |= 0x0200;
-
-	if (m_timer_ctrl[0] & 0x8000)
-		ret |= 0x0100;
+	for (int i = 0; i < 8; i++)
+		if (m_timer_ctrl[i] & 0x8000)
+			ret |= 0x0100 << i;
 
 	return ret;
 }
@@ -2469,22 +2557,7 @@ void generalplus_gpl951xx_device::gpspi_direct_internal_map(address_map &map)
 	// 79a6 - ADC_LineCH_En
 	// 79a7 - ADC_SH_Wait
 
-	// 79b0 - MICADC_Setup
-	// 79b1 - MICGAIN_Ctrl
-	// 79b2
-	// 79b3 - ASMICADC_Ctrl
-	// 79b4 - ASMICDAC_Data
-	// 79b5 - MICAGC_UpThres
-	// 79b6
-	// 79b7 - MICADC_SH_WAIT
-	// 79b8 - MICADC_DataMAX
-	// 79b9 - MICADC_DataMIN
-	// 79ba - MICADC_FLAG
-	// 79bb - MICADC_GAIN
-	// 79bc - MICAGC_Ctrl
-	// 79bd - MICAGC_Time
-	// 79be - MICAGC_Enable
-	// 79bf - MICAGC_Status
+	map(0x0079b0, 0x0079bf).rw(FUNC(generalplus_gpl951xx_device::micadc_r), FUNC(generalplus_gpl951xx_device::micadc_w)); // 79b0 - 79bf - MIC ADC, see micadc_r
 
 	map(0x0079f0, 0x0079f0).w(m_rtc, FUNC(gpl951xx_rtc_device::rtc_ctrl_w)); // 79f0 - RTC_Ctrl
 	map(0x0079f1, 0x0079f1).w(m_rtc, FUNC(gpl951xx_rtc_device::rtc_addr_w)); // 79f1 - RTC_Addr
@@ -2671,21 +2744,35 @@ void generalplus_gpl951xx_device::update_interrupts(int state)
 		set_state_unsynced(UNSP_IRQ6_LINE, CLEAR_LINE);
 	}
 
-	if (((m_timer_ctrl[7] & 0x8000) && (m_timer_ctrl[7] & 0x4000)) ||
-		((m_timer_ctrl[6] & 0x8000) && (m_timer_ctrl[6] & 0x4000)) ||
-		((m_timer_ctrl[5] & 0x8000) && (m_timer_ctrl[5] & 0x4000)) ||
-		((m_timer_ctrl[4] & 0x8000) && (m_timer_ctrl[4] & 0x4000)) ||
-		((m_timer_ctrl[3] & 0x8000) && (m_timer_ctrl[3] & 0x4000)) ||
-		((m_timer_ctrl[2] & 0x8000) && (m_timer_ctrl[2] & 0x4000)) ||
-		((m_timer_ctrl[1] & 0x8000) && (m_timer_ctrl[1] & 0x4000)) ||
-		((m_timer_ctrl[0] & 0x8000) && (m_timer_ctrl[0] & 0x4000))
-		)
+	// the timers are serviced on IRQ4, unless the INT_Priority3 bit that
+	// matches their INT_Status3 bit promotes them to the FIQ (tamasmrt reads
+	// the microphone on Timer F's FIQ)
+	u16 timer_irqs = 0;
+	for (int i = 0; i < 8; i++)
+		if ((m_timer_ctrl[i] & 0xc000) == 0xc000)
+			timer_irqs |= 0x0100 << i;
+
+	if (timer_irqs & ~m_int_priority_3)
 	{
 		set_state_unsynced(UNSP_IRQ4_LINE, ASSERT_LINE);
 	}
 	else
 	{
 		set_state_unsynced(UNSP_IRQ4_LINE, CLEAR_LINE);
+	}
+
+	// the MIC ADC FIFO full interrupt is serviced on IRQ1, unless INT_Priority2
+	// promotes it to the FIQ
+	const bool micadc_irq = (m_micadc_regs[0x3] & 0xc000) == 0xc000;
+	const bool micadc_fiq = BIT(m_int_priority_2, 0);
+
+	if (micadc_irq && !micadc_fiq)
+	{
+		set_state_unsynced(UNSP_IRQ1_LINE, ASSERT_LINE);
+	}
+	else
+	{
+		set_state_unsynced(UNSP_IRQ1_LINE, CLEAR_LINE);
 	}
 
 	if (m_ext_irq)
@@ -2711,7 +2798,8 @@ void generalplus_gpl951xx_device::update_interrupts(int state)
 		set_state_unsynced(UNSP_IRQ0_LINE, CLEAR_LINE);
 	}
 
-	if ((cha_fifo_irq && (m_int_priority_1 & 0x0010)) || (chb_fifo_irq && (m_int_priority_1 & 0x0020)) || (rtc_irq && rtc_fiq))
+	if ((cha_fifo_irq && (m_int_priority_1 & 0x0010)) || (chb_fifo_irq && (m_int_priority_1 & 0x0020)) || (rtc_irq && rtc_fiq) ||
+		(timer_irqs & m_int_priority_3) || (micadc_irq && micadc_fiq))
 	{
 		set_state_unsynced(UNSP_FIQ_LINE, ASSERT_LINE);
 	}
@@ -2852,6 +2940,7 @@ generalplus_gpl951xx_device::generalplus_gpl951xx_device(const machine_config &m
 	m_adc_in(*this, 0),
 	m_ldov50_in(*this, 0x5555),
 	m_cts_in(*this, 0),
+	m_mic_in(*this, 0),
 	m_spi0_tx(*this),
 	m_spi0_rx(*this, 0xff),
 	m_i2c_scl_cb(*this),
