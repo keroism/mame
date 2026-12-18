@@ -1138,14 +1138,17 @@ void generalplus_gpl951xx_device::madc_ctrl_w(u16 data)
 
 		LOGMASKED(LOG_ADC, "manual ADC conversion on port %s\n", CHANNEL_NAME[channel]);
 
+		// The internal channels are read against a 3.0V full scale: tamasmrt
+		// takes LDOV50 * 12 / 65536 as its battery voltage, and its boot check
+		// wants LDOV50 / 4 to be at least 2.625 / 16 of the bandgap reading,
+		// so it powers off below 3.15V. Both agree with V50 through a quarter
+		// divider on a 3.0V scale.
 		if (channel < 6)
-		{
 			m_madc_data = m_adc_in[channel]();
-		}
+		else if (channel == 6)
+			m_madc_data = 0x6666; // 1.2V bandgap
 		else
-		{
-			m_madc_data = 0x0000;
-		}
+			m_madc_data = m_ldov50_in();
 
 		m_adc_timer->adjust(attotime::from_usec(10));
 	}
@@ -2490,6 +2493,7 @@ generalplus_gpl951xx_device::generalplus_gpl951xx_device(const machine_config &m
 	m_port_in(*this, 0),
 	m_port_out(*this),
 	m_adc_in(*this, 0),
+	m_ldov50_in(*this, 0x5555),
 	m_spi0_tx(*this),
 	m_spi0_rx(*this, 0xff),
 	m_timer(*this, { "timer_a", "timer_b", "timer_c", "timer_d", "timer_e", "timer_f", "timer_g", "timer_h" }),

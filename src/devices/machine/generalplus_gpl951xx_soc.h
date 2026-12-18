@@ -72,6 +72,10 @@ public:
 	auto adc4_in() { return m_adc_in[4].bind(); }
 	auto adc5_in() { return m_adc_in[5].bind(); }
 
+	// the reading of the internal LDOV50 channel, the V50 supply (normally the
+	// battery) through a quarter divider, 0x5555 for 4.0V
+	auto ldov50_in() { return m_ldov50_in.bind(); }
+
 	void recieve_spi_fifo_data(u8 data);
 
 	IRQ_CALLBACK_MEMBER(irq_vector_cb);
@@ -352,6 +356,7 @@ private:
 	devcb_write16::array<6> m_port_out;
 
 	devcb_read16::array<6> m_adc_in;
+	devcb_read16 m_ldov50_in;
 
 	devcb_write8 m_spi0_tx;
 	devcb_read8 m_spi0_rx;
