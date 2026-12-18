@@ -475,8 +475,11 @@ inline void unsp_device::trigger_fiq()
 	// interrupt handlers, which shift freely
 	m_core->m_shadow_sb[1] = m_core->m_sb;
 
+	// with nesting enabled reti pops FR as well, from a FIQ as from an IRQ
 	push(m_core->m_r[REG_PC], &m_core->m_r[REG_SP]);
 	push(m_core->m_r[REG_SR], &m_core->m_r[REG_SP]);
+	if (m_core->m_ine)
+		push(get_fr(), &m_core->m_r[REG_SP]);
 	m_core->m_r[REG_PC] = read16(m_vectorbase + 0x06);
 	m_core->m_r[REG_SR] = 0;
 }
