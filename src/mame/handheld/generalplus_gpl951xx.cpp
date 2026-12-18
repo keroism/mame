@@ -347,12 +347,15 @@ void tamasmrt_state::portc_w(u16 data)
 	m_portc_out = data;
 }
 
+// The touch pads are on CTS channels 8 to 11. The game takes a change of
+// three times its touch threshold for drift and follows it with the
+// baseline, so a finger is put at about twice the threshold: under 3% of
+// the pad's count.
 u8 tamasmrt_state::cts_r(offs_t channel)
 {
-	// the touch pads are on CTS channels 8 to 11
 	if (channel < 8 || channel > 11)
 		return 0;
-	return BIT(m_touch->read(), channel - 8) ? 0xff : 0x00;
+	return BIT(m_touch->read(), channel - 8) ? 70 : 0;
 }
 
 // default port structure for debugging inputs

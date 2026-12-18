@@ -85,8 +85,8 @@ public:
 	// battery) through a quarter divider, 0x5555 for 4.0V
 	auto ldov50_in() { return m_ldov50_in.bind(); }
 
-	// how much of each capacitive touch pad (by CTS channel) is covered by a
-	// finger, 0 to 255
+	// the load a finger puts on each capacitive touch pad (by CTS channel),
+	// from 0 for none to 255 for a pad that counts 10% more
 	auto cts_in() { return m_cts_in.bind(); }
 
 	void recieve_spi_fifo_data(u8 data);

@@ -1394,9 +1394,9 @@ void generalplus_gpl951xx_device::cts_ctrl1_w(u16 data)
 
 TIMER_DEVICE_CALLBACK_MEMBER(generalplus_gpl951xx_device::cts_timer_cb)
 {
-	// 10 counts per cycle untouched, up to 10% more with the pad fully covered
-	const u32 cover = m_cts_in(m_cts_ch & 0x000f);
-	m_cts_cnt = (u32(m_cts_cycle) * (2560 + cover)) >> 8;
+	// 10 counts per cycle untouched, up to 10% more with the most load
+	const u32 load = m_cts_in(m_cts_ch & 0x000f);
+	m_cts_cnt = (u32(m_cts_cycle) * (2560 + load)) >> 8;
 
 	m_cts_status |= 0x0001;
 	update_interrupts(1);
