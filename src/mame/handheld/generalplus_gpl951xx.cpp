@@ -9,6 +9,8 @@
 #include "machine/generic_spi_flash.h"
 #include "machine/lis3dh.h"
 
+#include "sound/adc.h"
+
 #include "video/st7735_lcdc.h"
 
 #include "screen.h"
@@ -155,12 +157,16 @@ private:
 // steps, awake and in standby, with its FIFO filling at 50Hz and its
 // watermark output on EXT0. Motion is made up from the Walk and Shake
 // inputs.
+//
+// The microphone goes to the SoC's MIC ADC. When the character is called
+// out to, it listens for a sample over half of full scale.
 class tamasmrt_state : public generalplus_gpl951xx_game_state
 {
 public:
 	tamasmrt_state(const machine_config &mconfig, device_type type, const char *tag) :
 		generalplus_gpl951xx_game_state(mconfig, type, tag),
 		m_accel(*this, "accel"),
+		m_micadc(*this, "micadc"),
 		m_touch(*this, "TOUCH"),
 		m_motion(*this, "MOTION")
 	{
@@ -179,6 +185,7 @@ private:
 	template <int Axis> u16 accel_r();
 
 	required_device<lis3dh_device> m_accel;
+	required_device<adc16_device> m_micadc;
 	required_ioport m_touch;
 	required_ioport m_motion;
 
@@ -919,6 +926,10 @@ void tamasmrt_state::tamasmrt(machine_config &config)
 	m_maincpu->i2c_scl().set(m_accel, FUNC(lis3dh_device::write_scl));
 	m_maincpu->i2c_sda().set(m_accel, FUNC(lis3dh_device::write_sda));
 	m_maincpu->i2c_sda_in().set(m_accel, FUNC(lis3dh_device::read_sda));
+
+	MICROPHONE(config, "mic").front_center().add_route(0, m_micadc, 1.0);
+	ADC16(config, m_micadc);
+	m_maincpu->mic_in().set(m_micadc, FUNC(adc16_device::read));
 
 	// the button reads back on IOB2 as well
 	m_maincpu->pwrkey_in().set_ioport("IN1").bit(2).invert();
