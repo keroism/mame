@@ -48,6 +48,15 @@ public:
 	auto spi0_tx() { return m_spi0_tx.bind(); }
 	auto spi0_rx() { return m_spi0_rx.bind(); }
 
+	// the I2C master's SCL and SDA outputs, and the SDA line as the slaves
+	// drive it (it reads high, pulled up, when nothing drives it low)
+	auto i2c_scl() { return m_i2c_scl_cb.bind(); }
+	auto i2c_sda() { return m_i2c_sda_cb.bind(); }
+	auto i2c_sda_in() { return m_i2c_sda_in_cb.bind(); }
+
+	// the external interrupt inputs
+	template <int N> void ext_w(int state);
+
 	auto i80_cmd_out() { return m_i80_cmd_out.bind(); }
 	auto i80_data_out() { return m_i80_data_out.bind(); }
 
@@ -153,7 +162,17 @@ private:
 	template<int Timer> u16 timer_upcount_r();
 
 	u16 i2c_ctrl_r();
+	void i2c_ctrl_w(u16 data);
 	u16 i2c_status_r();
+	void i2c_status_w(u16 data);
+	void i2c_misc_w(u16 data);
+	void i2c_scl_out(int state);
+	void i2c_sda_out(int state);
+	int i2c_sda_r();
+	void i2c_send_start();
+	void i2c_send_stop();
+	int i2c_send_byte(u8 data);
+	u8 i2c_receive_byte(bool ack);
 
 	void dac_0_w(uint16_t data);
 	void dac_1_w(uint16_t data);
@@ -351,6 +370,19 @@ private:
 	u16 m_cts_ctrl3;
 	u16 m_cts_cnt;
 
+	u16 m_i2c_ctrl;
+	u16 m_i2c_status;
+	u16 m_i2c_address;
+	u16 m_i2c_data;
+	u16 m_i2c_debounce;
+	u16 m_i2c_clk;
+	u16 m_i2c_misc;
+	int m_i2c_scl;
+	int m_i2c_sda;
+
+	u8 m_ext_in;
+	u16 m_ext_irq;
+
 	u16 m_spi0_ctrl;
 	u16 m_spi0_txstatus;
 	u16 m_spi0_rxstatus;
@@ -382,6 +414,10 @@ private:
 
 	devcb_write8 m_spi0_tx;
 	devcb_read8 m_spi0_rx;
+
+	devcb_write_line m_i2c_scl_cb;
+	devcb_write_line m_i2c_sda_cb;
+	devcb_read_line m_i2c_sda_in_cb;
 
 	// devices
 	required_device_array<timer_device, 8> m_timer;

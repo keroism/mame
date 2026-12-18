@@ -20,6 +20,7 @@
 #define LOG_OTHER     (1U << 3)
 #define LOG_ADC       (1U << 4)
 #define LOG_SPI0      (1U << 5)
+#define LOG_I2C       (1U << 6)
 
 #define VERBOSE     (LOG_SPIFC | LOG_OTHER)
 
@@ -400,6 +401,11 @@ void generalplus_gpl951xx_device::device_start()
 
 	m_pwrkey_timer = timer_alloc(FUNC(generalplus_gpl951xx_device::pwrkey_poll), this);
 
+	// the I2C lines idle high, the external interrupt inputs low
+	m_i2c_scl = 1;
+	m_i2c_sda = 1;
+	m_ext_in = 0;
+
 	save_item(NAME(m_byteswap));
 	save_item(NAME(m_timer_ctrl));
 	save_item(NAME(m_timer_preload));
@@ -450,6 +456,17 @@ void generalplus_gpl951xx_device::device_start()
 	save_item(NAME(m_cts_status));
 	save_item(NAME(m_cts_ctrl3));
 	save_item(NAME(m_cts_cnt));
+	save_item(NAME(m_i2c_ctrl));
+	save_item(NAME(m_i2c_status));
+	save_item(NAME(m_i2c_address));
+	save_item(NAME(m_i2c_data));
+	save_item(NAME(m_i2c_debounce));
+	save_item(NAME(m_i2c_clk));
+	save_item(NAME(m_i2c_misc));
+	save_item(NAME(m_i2c_scl));
+	save_item(NAME(m_i2c_sda));
+	save_item(NAME(m_ext_in));
+	save_item(NAME(m_ext_irq));
 	save_item(NAME(m_spi0_ctrl));
 	save_item(NAME(m_spi0_txstatus));
 	save_item(NAME(m_spi0_rxstatus));
@@ -522,6 +539,18 @@ void generalplus_gpl951xx_device::device_reset()
 	m_cts_status = 0;
 	m_cts_ctrl3 = 0;
 	m_cts_cnt = 0;
+
+	m_i2c_ctrl = 0;
+	m_i2c_status = 0;
+	m_i2c_address = 0;
+	m_i2c_data = 0;
+	m_i2c_debounce = 0;
+	m_i2c_clk = 0;
+	m_i2c_misc = 0;
+	i2c_scl_out(1);
+	i2c_sda_out(1);
+
+	m_ext_irq = 0;
 
 	m_spi0_ctrl = 0;
 	m_spi0_txstatus = 0;
@@ -725,16 +754,166 @@ u16 generalplus_gpl951xx_device::timer_upcount_r()
 
 
 
+// I2C - a master like the Samsung S3C24xx IIC. I2C_Ctrl holds the
+// acknowledge enable in bit 7 and the transfer pending flag in bit 4.
+// I2C_Status holds the mode in bits 7-6 (2 for master receive, 3 for master
+// transmit), the busy flag in bit 5 (writing 1 sends a start and the
+// address in I2C_Data, writing 0 a stop), the output enable in bit 4 and
+// the acknowledge bit received last in bit 0 (1 when none came). After the
+// address and after each byte the pending flag is set; I2C_Data then holds
+// the byte received, or takes the next one to send. Unlike on the S3C24xx,
+// writing 1 to the pending flag clears it and lets the next byte go:
+// tamasmrt resumes each transfer by writing I2C_Ctrl back as it reads it.
+// A byte takes no time, and tamasmrt polls the pending flag, so the
+// interrupt is not emulated; neither is slave mode. Clearing bit 0 of
+// I2C_MISC resets the controller.
 u16 generalplus_gpl951xx_device::i2c_ctrl_r()
 {
-	logerror("%s: i2c_ctrl_r\n", machine().describe_context());
-	return machine().rand();
+	return m_i2c_ctrl;
+}
+
+void generalplus_gpl951xx_device::i2c_ctrl_w(u16 data)
+{
+	LOGMASKED(LOG_I2C, "%s: i2c_ctrl_w %04x\n", machine().describe_context(), data);
+
+	const bool resume = BIT(data, 4) && BIT(m_i2c_ctrl, 4);
+	m_i2c_ctrl = data & ~0x0010;
+	if (!resume || !BIT(m_i2c_status, 5))
+		return;
+
+	switch (BIT(m_i2c_status, 6, 2))
+	{
+	case 2:
+		m_i2c_data = i2c_receive_byte(BIT(m_i2c_ctrl, 7));
+		break;
+
+	case 3:
+		m_i2c_status = (m_i2c_status & ~0x0001) | i2c_send_byte(m_i2c_data);
+		break;
+	}
+	m_i2c_ctrl |= 0x0010;
 }
 
 u16 generalplus_gpl951xx_device::i2c_status_r()
 {
-	logerror("%s: i2c_status_r\n", machine().describe_context());
-	return machine().rand();
+	return m_i2c_status;
+}
+
+void generalplus_gpl951xx_device::i2c_status_w(u16 data)
+{
+	LOGMASKED(LOG_I2C, "%s: i2c_status_w %04x\n", machine().describe_context(), data);
+
+	const bool busy = BIT(m_i2c_status, 5);
+	const u8 mode = BIT(data, 6, 2);
+	m_i2c_status = (m_i2c_status & 0x000f) | (data & 0x00d0);
+
+	if (BIT(data, 5) && BIT(data, 4) && (mode >= 2))
+	{
+		// start, or repeated start, and the address
+		i2c_send_start();
+		const u8 address = (mode == 2) ? (m_i2c_data | 0x01) : (m_i2c_data & 0xfe);
+		m_i2c_status = (m_i2c_status & ~0x0001) | i2c_send_byte(address) | 0x0020;
+		m_i2c_ctrl |= 0x0010;
+	}
+	else if (!BIT(data, 5) && busy)
+	{
+		i2c_send_stop();
+	}
+	else
+	{
+		m_i2c_status |= busy ? 0x0020 : 0x0000;
+	}
+}
+
+void generalplus_gpl951xx_device::i2c_misc_w(u16 data)
+{
+	LOGMASKED(LOG_I2C, "%s: i2c_misc_w %04x\n", machine().describe_context(), data);
+
+	if (BIT(m_i2c_misc, 0) && !BIT(data, 0))
+	{
+		// let go of the bus
+		i2c_scl_out(1);
+		i2c_sda_out(1);
+		m_i2c_status &= ~0x0021;
+		m_i2c_ctrl &= ~0x0010;
+	}
+	m_i2c_misc = data;
+}
+
+void generalplus_gpl951xx_device::i2c_scl_out(int state)
+{
+	if (m_i2c_scl != state)
+	{
+		m_i2c_scl = state;
+		m_i2c_scl_cb(state);
+	}
+}
+
+void generalplus_gpl951xx_device::i2c_sda_out(int state)
+{
+	if (m_i2c_sda != state)
+	{
+		m_i2c_sda = state;
+		m_i2c_sda_cb(state);
+	}
+}
+
+int generalplus_gpl951xx_device::i2c_sda_r()
+{
+	return m_i2c_sda & m_i2c_sda_in_cb();
+}
+
+void generalplus_gpl951xx_device::i2c_send_start()
+{
+	i2c_sda_out(1);
+	i2c_scl_out(1);
+	i2c_sda_out(0);
+	i2c_scl_out(0);
+}
+
+void generalplus_gpl951xx_device::i2c_send_stop()
+{
+	i2c_sda_out(0);
+	i2c_scl_out(1);
+	i2c_sda_out(1);
+}
+
+int generalplus_gpl951xx_device::i2c_send_byte(u8 data)
+{
+	for (int i = 7; i >= 0; i--)
+	{
+		i2c_sda_out(BIT(data, i));
+		i2c_scl_out(1);
+		i2c_scl_out(0);
+	}
+
+	i2c_sda_out(1);
+	i2c_scl_out(1);
+	const int nack = i2c_sda_r();
+	i2c_scl_out(0);
+
+	LOGMASKED(LOG_I2C, "i2c sent %02x, %s\n", data, nack ? "no acknowledge" : "acknowledged");
+	return nack;
+}
+
+u8 generalplus_gpl951xx_device::i2c_receive_byte(bool ack)
+{
+	u8 data = 0;
+	i2c_sda_out(1);
+	for (int i = 0; i < 8; i++)
+	{
+		i2c_scl_out(1);
+		data = (data << 1) | i2c_sda_r();
+		i2c_scl_out(0);
+	}
+
+	i2c_sda_out(ack ? 0 : 1);
+	i2c_scl_out(1);
+	i2c_scl_out(0);
+	i2c_sda_out(1);
+
+	LOGMASKED(LOG_I2C, "i2c received %02x\n", data);
+	return data;
 }
 
 // TFT
@@ -1705,14 +1884,42 @@ u16 generalplus_gpl951xx_device::int_status1_r()
 	if (m_gpl_chx->is_chb_fifo_empty_irq())
 		ret |= 0x0020;
 
+	ret |= m_ext_irq;
+
 	return ret;
 }
 
 void generalplus_gpl951xx_device::int_status1_w(u16 data)
 {
 	LOGMASKED(LOG_OTHER, "%s: generalplus_gpl951xx_device::int_status1_w %04x\n", machine().describe_context(), data);
-	//m_int_status1 = data;
+
+	// the external interrupt flags clear when written with 1
+	m_ext_irq &= ~(data & 0x0003);
+	update_interrupts(1);
 }
+
+// The external interrupts flag EXT0IF and EXT1IF in INT_Status1 and are
+// serviced on IRQ2. Bits 0 and 1 of MINT_Ctrl are taken to enable EXT0 and
+// EXT1 and bits 4 and 5 to make them take a rising rather than a falling
+// edge: tamasmrt sets 0011h for its accelerometer's active high data ready
+// and FIFO watermark output.
+template <int N>
+void generalplus_gpl951xx_device::ext_w(int state)
+{
+	state = state ? 1 : 0;
+	if (BIT(m_ext_in, N) == state)
+		return;
+	m_ext_in = (m_ext_in & ~(1 << N)) | (state << N);
+
+	if (BIT(m_misc_int_ctrl, N) && (state == BIT(m_misc_int_ctrl, 4 + N)))
+	{
+		m_ext_irq |= 1 << N;
+		update_interrupts(1);
+	}
+}
+
+template void generalplus_gpl951xx_device::ext_w<0>(int state);
+template void generalplus_gpl951xx_device::ext_w<1>(int state);
 
 // P_INT_Status2
 //
@@ -2131,13 +2338,13 @@ void generalplus_gpl951xx_device::gpspi_direct_internal_map(address_map &map)
 
 	map(0x0078b8, 0x0078b8).w(m_gpl_timebase, FUNC(gpl_timebase_device::timebase_reset_w)); // 78b8 - TimeBase_Reset
 
-	map(0x0078c0, 0x0078c0).r(FUNC(generalplus_gpl951xx_device::i2c_ctrl_r)); // 78c0 - I2C_Ctrl
-	map(0x0078c1, 0x0078c1).r(FUNC(generalplus_gpl951xx_device::i2c_status_r)); // 78c1 - I2C_Status
-	// 78c2 - I2C_Address
-	// 78c3 - I2C_Data
-	// 78c4 - I2C_Debounce
-	// 78c5 - I2C_Clk
-	// 78c6 - I2C_MISC
+	map(0x0078c0, 0x0078c0).rw(FUNC(generalplus_gpl951xx_device::i2c_ctrl_r), FUNC(generalplus_gpl951xx_device::i2c_ctrl_w)); // 78c0 - I2C_Ctrl
+	map(0x0078c1, 0x0078c1).rw(FUNC(generalplus_gpl951xx_device::i2c_status_r), FUNC(generalplus_gpl951xx_device::i2c_status_w)); // 78c1 - I2C_Status
+	map(0x0078c2, 0x0078c2).lrw16(NAME([this]() { return m_i2c_address; }), NAME([this](u16 data) { m_i2c_address = data; })); // 78c2 - I2C_Address, for slave mode
+	map(0x0078c3, 0x0078c3).lrw16(NAME([this]() { return m_i2c_data; }), NAME([this](u16 data) { m_i2c_data = data & 0x00ff; })); // 78c3 - I2C_Data
+	map(0x0078c4, 0x0078c4).lrw16(NAME([this]() { return m_i2c_debounce; }), NAME([this](u16 data) { m_i2c_debounce = data; })); // 78c4 - I2C_Debounce
+	map(0x0078c5, 0x0078c5).lrw16(NAME([this]() { return m_i2c_clk; }), NAME([this](u16 data) { m_i2c_clk = data; })); // 78c5 - I2C_Clk
+	map(0x0078c6, 0x0078c6).lrw16(NAME([this]() { return m_i2c_misc; }), NAME([this](u16 data) { i2c_misc_w(data); })); // 78c6 - I2C_MISC
 
 	// Timer G
 	map(0x0078e0, 0x0078e0).rw(FUNC(generalplus_gpl951xx_device::timer_ctrl_r<6>), FUNC(generalplus_gpl951xx_device::timer_ctrl_w<6>)); // 78e0 - timerg_Ctrl
@@ -2426,6 +2633,15 @@ void generalplus_gpl951xx_device::update_interrupts(int state)
 		set_state_unsynced(UNSP_IRQ4_LINE, CLEAR_LINE);
 	}
 
+	if (m_ext_irq)
+	{
+		set_state_unsynced(UNSP_IRQ2_LINE, ASSERT_LINE);
+	}
+	else
+	{
+		set_state_unsynced(UNSP_IRQ2_LINE, CLEAR_LINE);
+	}
+
 	// the CHA/CHB FIFO empty interrupts are serviced on IRQ0 by default, but can
 	// be promoted to the FIQ with the corresponding INT_Priority1 bits
 	const bool cha_fifo_irq = m_gpl_chx->is_cha_fifo_empty_irq();
@@ -2582,6 +2798,9 @@ generalplus_gpl951xx_device::generalplus_gpl951xx_device(const machine_config &m
 	m_cts_in(*this, 0),
 	m_spi0_tx(*this),
 	m_spi0_rx(*this, 0xff),
+	m_i2c_scl_cb(*this),
+	m_i2c_sda_cb(*this),
+	m_i2c_sda_in_cb(*this, 1),
 	m_timer(*this, { "timer_a", "timer_b", "timer_c", "timer_d", "timer_e", "timer_f", "timer_g", "timer_h" }),
 	m_adc_timer(*this, "adc_timer"),
 	m_cts_timer(*this, "cts_timer"),
