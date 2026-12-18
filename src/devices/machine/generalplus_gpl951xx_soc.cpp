@@ -442,6 +442,14 @@ void generalplus_gpl951xx_device::device_start()
 	save_item(NAME(m_tft_rgb_ctrl));
 	save_item(NAME(m_madc_ctrl));
 	save_item(NAME(m_madc_data));
+	save_item(NAME(m_cts_ctrl1));
+	save_item(NAME(m_cts_ch));
+	save_item(NAME(m_cts_div));
+	save_item(NAME(m_cts_cycle));
+	save_item(NAME(m_cts_ctrl2));
+	save_item(NAME(m_cts_status));
+	save_item(NAME(m_cts_ctrl3));
+	save_item(NAME(m_cts_cnt));
 	save_item(NAME(m_spi0_ctrl));
 	save_item(NAME(m_spi0_txstatus));
 	save_item(NAME(m_spi0_rxstatus));
@@ -504,6 +512,16 @@ void generalplus_gpl951xx_device::device_reset()
 	m_misc_int_ctrl = 0;
 	m_pllchange = 0;
 	m_tft_rgb_ctrl = 0;
+
+	m_cts_timer->adjust(attotime::never);
+	m_cts_ctrl1 = 0;
+	m_cts_ch = 0;
+	m_cts_div = 0;
+	m_cts_cycle = 0;
+	m_cts_ctrl2 = 0;
+	m_cts_status = 0;
+	m_cts_ctrl3 = 0;
+	m_cts_cnt = 0;
 
 	m_spi0_ctrl = 0;
 	m_spi0_txstatus = 0;
@@ -1163,6 +1181,68 @@ u16 generalplus_gpl951xx_device::madc_data_r()
 }
 
 
+// CTS - capacitive touch sensing. The counter counts a reference clock for
+// CTS_CYCLE oscillations of the pad selected by CTS_CH, so a finger on the
+// pad, which slows its oscillator, raises the count. Only what tamasmrt uses
+// is known, from its use of GeneralPlus' touch key library: it sets
+// CTS_Ctrl1 to 048e, then starts each measurement by setting bits 15 and 0,
+// takes the end of the measurement as an interrupt flagged in bit 7 of
+// INT_Status2, clears it by writing back CTS_Status, then reads CTS_CNT. It
+// sets both nibbles of CTS_CH to the pad number. Bit 7 of CTS_Ctrl1 is taken
+// to be the interrupt enable and bit 0 of CTS_Status the end flag. The
+// oscillator and the counter clock rates are guesses: the library calibrates
+// the untouched counts away, a finger has to raise them by about 7 over its
+// 52 cycles, and it averages sums of 40 counts in 16 bits, so they have to
+// stay below about 800.
+u16 generalplus_gpl951xx_device::cts_ctrl1_r()
+{
+	return m_cts_ctrl1;
+}
+
+void generalplus_gpl951xx_device::cts_ctrl1_w(u16 data)
+{
+	LOGMASKED(LOG_OTHER, "%s: cts_ctrl1_w %04x\n", machine().describe_context(), data);
+
+	m_cts_ctrl1 = data & ~0x8000;
+
+	if (!BIT(data, 0))
+		m_cts_timer->adjust(attotime::never);
+	else if (BIT(data, 15))
+		m_cts_timer->adjust(attotime::from_usec(std::max<u16>(m_cts_cycle, 1)));
+}
+
+TIMER_DEVICE_CALLBACK_MEMBER(generalplus_gpl951xx_device::cts_timer_cb)
+{
+	// 10 counts per cycle untouched, up to 10% more with the pad fully covered
+	const u32 cover = m_cts_in(m_cts_ch & 0x000f);
+	m_cts_cnt = (u32(m_cts_cycle) * (2560 + cover)) >> 8;
+
+	m_cts_status |= 0x0001;
+	update_interrupts(1);
+}
+
+u16 generalplus_gpl951xx_device::cts_status_r()
+{
+	return m_cts_status;
+}
+
+void generalplus_gpl951xx_device::cts_status_w(u16 data)
+{
+	m_cts_status &= ~data;
+	update_interrupts(1);
+}
+
+u16 generalplus_gpl951xx_device::cts_cnt_r()
+{
+	return m_cts_cnt;
+}
+
+bool generalplus_gpl951xx_device::cts_irq_pending() const
+{
+	return BIT(m_cts_status, 0) && BIT(m_cts_ctrl1, 7);
+}
+
+
 // SPI0 - general purpose SPI port with 8 byte FIFOs (SPI1 at 7920 has the
 // same registers and is not emulated). Only master mode is emulated: a byte
 // written to TXData goes out at once and the byte clocked in at the same time
@@ -1669,6 +1749,9 @@ u16 generalplus_gpl951xx_device::int_status2_r()
 
 	if (m_gpl_timebase->timebase_irq_flag<2>())
 		ret |= 0x0400;
+
+	if (BIT(m_cts_status, 0))
+		ret |= 0x0080;
 
 	if (m_rtc->irq_pending())
 		ret |= 0x0002;
@@ -2246,16 +2329,16 @@ void generalplus_gpl951xx_device::gpspi_direct_internal_map(address_map &map)
 	map(0x007abe, 0x007abe).rw(m_gpl_dma, FUNC(gpl_dma_device::system_dma_memtype_r), FUNC(gpl_dma_device::system_dma_memtype_w)); // 7abe - DMA_SS
 	map(0x007abf, 0x007abf).rw(m_gpl_dma, FUNC(gpl_dma_device::system_dma_status_r), FUNC(gpl_dma_device::system_dma_status_w)); // 7abf - DMA_INT
 	//
-	// 7ac0 - CTS_Ctrl1
-	// 7ac1 - CTS_CH
-	// 7ac2 - CTS_DIV
-	// 7ac3 - CTS_CYCLE
-	// 7ac4 - CTS_Ctrl2
-	// 7ac5 - CTS_Status
-	// 7ac6 - CTS_Ctrl3
+	map(0x007ac0, 0x007ac0).rw(FUNC(generalplus_gpl951xx_device::cts_ctrl1_r), FUNC(generalplus_gpl951xx_device::cts_ctrl1_w)); // 7ac0 - CTS_Ctrl1
+	map(0x007ac1, 0x007ac1).lrw16(NAME([this]() { return m_cts_ch; }), NAME([this](u16 data) { m_cts_ch = data; })); // 7ac1 - CTS_CH
+	map(0x007ac2, 0x007ac2).lrw16(NAME([this]() { return m_cts_div; }), NAME([this](u16 data) { m_cts_div = data; })); // 7ac2 - CTS_DIV
+	map(0x007ac3, 0x007ac3).lrw16(NAME([this]() { return m_cts_cycle; }), NAME([this](u16 data) { m_cts_cycle = data; })); // 7ac3 - CTS_CYCLE
+	map(0x007ac4, 0x007ac4).lrw16(NAME([this]() { return m_cts_ctrl2; }), NAME([this](u16 data) { m_cts_ctrl2 = data; })); // 7ac4 - CTS_Ctrl2
+	map(0x007ac5, 0x007ac5).rw(FUNC(generalplus_gpl951xx_device::cts_status_r), FUNC(generalplus_gpl951xx_device::cts_status_w)); // 7ac5 - CTS_Status
+	map(0x007ac6, 0x007ac6).lrw16(NAME([this]() { return m_cts_ctrl3; }), NAME([this](u16 data) { m_cts_ctrl3 = data; })); // 7ac6 - CTS_Ctrl3
 	//
 	// 7ac8 - CTS_FIFOLevel
-	// 7ac9 - CTS_CNT
+	map(0x007ac9, 0x007ac9).r(FUNC(generalplus_gpl951xx_device::cts_cnt_r)).nopw(); // 7ac9 - CTS_CNT, the game writes 0 before each read
 
 	map(0x007af0, 0x007af0).rw(FUNC(generalplus_gpl951xx_device::byte_swap_r), FUNC(generalplus_gpl951xx_device::byte_swap_w)); // Byte_Swap
 	// 7af1 - Nibble_Swap
@@ -2316,7 +2399,8 @@ void generalplus_gpl951xx_device::update_interrupts(int state)
 		set_state_unsynced(UNSP_IRQ7_LINE, CLEAR_LINE);
 	}
 
-	if (m_gpl_timebase->timebase_irq_flag<2>())
+	// the CTS shares IRQ6 with timebase C
+	if (m_gpl_timebase->timebase_irq_flag<2>() || cts_irq_pending())
 	{
 		set_state_unsynced(UNSP_IRQ6_LINE, ASSERT_LINE);
 	}
@@ -2461,6 +2545,7 @@ void generalplus_gpl951xx_device::device_add_mconfig(machine_config &config)
 	TIMER(config, m_timer[7]).configure_generic(FUNC(generalplus_gpl951xx_device::timer_cb<7>));
 
 	TIMER(config, m_adc_timer).configure_generic(FUNC(generalplus_gpl951xx_device::adc_timer_cb));
+	TIMER(config, m_cts_timer).configure_generic(FUNC(generalplus_gpl951xx_device::cts_timer_cb));
 	TIMER(config, m_tft_timer).configure_generic(FUNC(generalplus_gpl951xx_device::tft_transfer_cb));
 
 	GPL951XX_RTC(config, m_rtc);
@@ -2494,10 +2579,12 @@ generalplus_gpl951xx_device::generalplus_gpl951xx_device(const machine_config &m
 	m_port_out(*this),
 	m_adc_in(*this, 0),
 	m_ldov50_in(*this, 0x5555),
+	m_cts_in(*this, 0),
 	m_spi0_tx(*this),
 	m_spi0_rx(*this, 0xff),
 	m_timer(*this, { "timer_a", "timer_b", "timer_c", "timer_d", "timer_e", "timer_f", "timer_g", "timer_h" }),
 	m_adc_timer(*this, "adc_timer"),
+	m_cts_timer(*this, "cts_timer"),
 	m_tft_timer(*this, "tft_timer"),
 	m_rtc(*this, "rtc"),
 	m_gpl_chx(*this, "gpl_chx"),

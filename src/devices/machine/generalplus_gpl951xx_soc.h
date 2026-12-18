@@ -76,6 +76,10 @@ public:
 	// battery) through a quarter divider, 0x5555 for 4.0V
 	auto ldov50_in() { return m_ldov50_in.bind(); }
 
+	// how much of each capacitive touch pad (by CTS channel) is covered by a
+	// finger, 0 to 255
+	auto cts_in() { return m_cts_in.bind(); }
+
 	void recieve_spi_fifo_data(u8 data);
 
 	IRQ_CALLBACK_MEMBER(irq_vector_cb);
@@ -235,6 +239,13 @@ private:
 	void madc_ctrl_w(u16 data);
 	u16 madc_data_r();
 
+	u16 cts_ctrl1_r();
+	void cts_ctrl1_w(u16 data);
+	u16 cts_status_r();
+	void cts_status_w(u16 data);
+	u16 cts_cnt_r();
+	bool cts_irq_pending() const;
+
 	void spi0_reset_fifos();
 	u16 spi0_ctrl_r();
 	void spi0_ctrl_w(u16 data);
@@ -272,6 +283,7 @@ private:
 	template<int Timer> TIMER_DEVICE_CALLBACK_MEMBER(timer_cb);
 
 	TIMER_DEVICE_CALLBACK_MEMBER(adc_timer_cb);
+	TIMER_DEVICE_CALLBACK_MEMBER(cts_timer_cb);
 	TIMER_DEVICE_CALLBACK_MEMBER(tft_transfer_cb);
 
 	u16 m_byteswap;
@@ -330,6 +342,15 @@ private:
 	u16 m_madc_ctrl;
 	u16 m_madc_data;
 
+	u16 m_cts_ctrl1;
+	u16 m_cts_ch;
+	u16 m_cts_div;
+	u16 m_cts_cycle;
+	u16 m_cts_ctrl2;
+	u16 m_cts_status;
+	u16 m_cts_ctrl3;
+	u16 m_cts_cnt;
+
 	u16 m_spi0_ctrl;
 	u16 m_spi0_txstatus;
 	u16 m_spi0_rxstatus;
@@ -357,6 +378,7 @@ private:
 
 	devcb_read16::array<6> m_adc_in;
 	devcb_read16 m_ldov50_in;
+	devcb_read8 m_cts_in;
 
 	devcb_write8 m_spi0_tx;
 	devcb_read8 m_spi0_rx;
@@ -364,6 +386,7 @@ private:
 	// devices
 	required_device_array<timer_device, 8> m_timer;
 	required_device<timer_device> m_adc_timer;
+	required_device<timer_device> m_cts_timer;
 	required_device<timer_device> m_tft_timer;
 	required_device<gpl951xx_rtc_device> m_rtc;
 	required_device<gpl_chx_device> m_gpl_chx;
