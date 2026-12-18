@@ -3,6 +3,7 @@
 
 #include "emu.h"
 
+#include "tamasma_card.h"
 #include "unknown_bftetris_lcdc.h"
 
 #include "machine/generalplus_gpl951xx_soc.h"
@@ -146,10 +147,12 @@ private:
 };
 
 
-// The Tamasma card slot takes cards with an SPI flash on SPI0, selected by
+// The TamaSma Card slot takes cards with an SPI flash on SPI0, selected by
 // IOC12. IOC10 switches the card supply on while low, and IOC9 detects a card.
-// With the slot empty IOC9 floats and reads its own pull resistor (the game
-// checks it with the pull-up and later with the pull-down), and IOC12 reads
+// A card ties IOC9 to its supply, so it reads low with the slot switched off
+// and high with it on: the game looks for a low with the pull-up to find a
+// card, and its firmware updater waits for a high with the pull-down. With
+// the slot empty IOC9 floats and reads its own pull resistor. IOC12 reads
 // high only while the slot is powered, as it is pulled up from the switched
 // supply; the game waits for that after switching the slot on and off.
 //
@@ -167,6 +170,7 @@ public:
 		generalplus_gpl951xx_game_state(mconfig, type, tag),
 		m_accel(*this, "accel"),
 		m_micadc(*this, "micadc"),
+		m_card(*this, "card"),
 		m_touch(*this, "TOUCH"),
 		m_motion(*this, "MOTION")
 	{
@@ -186,6 +190,7 @@ private:
 
 	required_device<lis3dh_device> m_accel;
 	required_device<adc16_device> m_micadc;
+	required_device<tamasma_card_slot_device> m_card;
 	required_ioport m_touch;
 	required_ioport m_motion;
 
@@ -345,14 +350,14 @@ void tamasmrt_state::machine_reset()
 {
 	generalplus_gpl951xx_game_state::machine_reset();
 
-	m_portc_out = 0;
+	portc_w(0);
 }
 
 u16 tamasmrt_state::portc_r()
 {
 	u16 data = m_io[2]->read() & ~0x1200;
 
-	if (BIT(m_portc_out, 9)) // card detect, floating with the slot empty
+	if (m_card->exists() ? !BIT(m_portc_out, 10) : BIT(m_portc_out, 9)) // card detect
 		data |= 0x0200;
 	if (!BIT(m_portc_out, 10)) // card chip select, pulled up from the switched supply
 		data |= 0x1000;
@@ -360,9 +365,12 @@ u16 tamasmrt_state::portc_r()
 	return data;
 }
 
+// the game drives IOC12 as an output whenever it talks to the card
 void tamasmrt_state::portc_w(u16 data)
 {
 	m_portc_out = data;
+	m_card->power_w(!BIT(data, 10));
+	m_card->cs_w(BIT(data, 12));
 }
 
 // The touch pads are on CTS channels 8 to 11. The game takes a change of
@@ -926,6 +934,10 @@ void tamasmrt_state::tamasmrt(machine_config &config)
 	m_maincpu->i2c_scl().set(m_accel, FUNC(lis3dh_device::write_scl));
 	m_maincpu->i2c_sda().set(m_accel, FUNC(lis3dh_device::write_sda));
 	m_maincpu->i2c_sda_in().set(m_accel, FUNC(lis3dh_device::read_sda));
+
+	TAMASMA_CARD_SLOT(config, m_card);
+	m_maincpu->spi0_tx().set(m_card, FUNC(tamasma_card_slot_device::write));
+	m_maincpu->spi0_rx().set(m_card, FUNC(tamasma_card_slot_device::read));
 
 	MICROPHONE(config, "mic").front_center().add_route(0, m_micadc, 1.0);
 	ADC16(config, m_micadc);
