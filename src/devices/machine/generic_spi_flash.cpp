@@ -227,7 +227,7 @@ u8 generic_spi_flash_device::next_bitbang_byte() const
 		return m_spi_configreg;
 
 	case COMMAND_35_RDSR2:
-		return m_spi_statusreg;
+		return m_spi_configreg;
 
 	case COMMAND_9F_RDID:
 		if (m_spi_state_step < std::size(m_idbytes))
@@ -380,13 +380,17 @@ void generic_spi_flash_device::process_sector_erase_command(u8 data)
 	LOGMASKED(LOG_SPI, "unexpected byte %02x when writing sector erase address\n", data);
 }
 
+// WRSR takes the status register first, then optionally the second register
+// (the configuration register on Macronix parts, status register 2 on Winbond
+// style parts). WIP and WEL can't be written, and WEL clears once the write
+// completes.
 void generic_spi_flash_device::process_status_write_command(u8 data)
 {
 	switch (m_spi_state_step)
 	{
 	case 0x00:
-		LOGMASKED(LOG_SPI, "status write step 1 (config register)\n");
-		m_spi_configreg = data;
+		LOGMASKED(LOG_SPI, "status write step 1 (status register)\n");
+		m_spi_statusreg = data & ~0x03;
 		if (m_multibyte_status_write != 0)
 			m_spi_state_step++;
 		else
@@ -394,8 +398,8 @@ void generic_spi_flash_device::process_status_write_command(u8 data)
 		break;
 
 	case 0x01:
-		LOGMASKED(LOG_SPI, "status write step 2 (status register)\n");
-		m_spi_statusreg = data;
+		LOGMASKED(LOG_SPI, "status write step 2 (configuration register)\n");
+		m_spi_configreg = data;
 		m_spi_state = READY_FOR_COMMAND;
 		break;
 	}
@@ -435,10 +439,11 @@ void generic_spi_flash_device::process_config_read_command(u8 data)
 	}
 }
 
+// status register 2 is the second byte of WRSR
 void generic_spi_flash_device::process_status2_read_command(u8 data)
 {
 	LOGMASKED(LOG_SPI, "status2 read\n");
-	m_spi_latch = m_spi_statusreg;
+	m_spi_latch = m_spi_configreg;
 	m_spi_state = READY_FOR_COMMAND;
 }
 
