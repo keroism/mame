@@ -35,6 +35,7 @@ void generic_spi_flash_device::device_start()
 	save_item(NAME(m_spi_latch));
 	save_item(NAME(m_spi_state_step));
 	save_item(NAME(m_addr_length));
+	save_item(NAME(m_cmd_addr_length));
 	save_item(NAME(m_spi_statusreg));
 	save_item(NAME(m_spi_configreg));
 	save_item(NAME(m_bitbang_cs));
@@ -54,6 +55,7 @@ void generic_spi_flash_device::device_reset()
 {
 	m_spi_addr = 0;
 	m_addr_length = 3;
+	m_cmd_addr_length = 3;
 	m_spi_state = 0;
 	m_spi_latch = 0;
 	m_spi_state_step = 0;
@@ -66,8 +68,13 @@ void generic_spi_flash_device::device_reset()
 	m_bitbang_bits = 0;
 }
 
+// The 4-byte address commands (12h, 13h, 0Ch, 21h and ECh) work as their
+// 3-byte address counterparts, but always take a 4-byte address, whatever
+// the address mode.
 void generic_spi_flash_device::get_command(u8 data)
 {
+	m_cmd_addr_length = m_addr_length;
+
 	if (data == COMMAND_01_WRSR)
 	{
 		LOGMASKED(LOG_SPI, "Set SPI to WRSR, 1 or 2 params required\n");
@@ -83,6 +90,12 @@ void generic_spi_flash_device::get_command(u8 data)
 		LOGMASKED(LOG_SPI, "Set SPI to READ (normal - 3 params needed)\n");
 		m_spi_state = COMMAND_03_READ;
 	}
+	else if (data == COMMAND_13_READ4B)
+	{
+		LOGMASKED(LOG_SPI, "Set SPI to READ4B (normal, 4-byte address)\n");
+		m_spi_state = COMMAND_03_READ;
+		m_cmd_addr_length = 4;
+	}
 	else if (data == COMMAND_05_RDSR)
 	{
 		LOGMASKED(LOG_SPI, "Set SPI to RDSR (Read Status Register)\n");
@@ -92,6 +105,12 @@ void generic_spi_flash_device::get_command(u8 data)
 	{
 		LOGMASKED(LOG_SPI, "Set SPI to FAST READ (fast - 4 params needed)\n");
 		m_spi_state = COMMAND_0B_FAST_READ;
+	}
+	else if (data == COMMAND_0C_FAST_READ4B)
+	{
+		LOGMASKED(LOG_SPI, "Set SPI to FAST READ4B (fast, 4-byte address)\n");
+		m_spi_state = COMMAND_0B_FAST_READ;
+		m_cmd_addr_length = 4;
 	}
 	else if (data == COMMAND_06_WREN)
 	{
@@ -110,6 +129,12 @@ void generic_spi_flash_device::get_command(u8 data)
 		LOGMASKED(LOG_SPI, "Set SPI to PP (Page Program)\n");
 		m_spi_state = COMMAND_02_PP;
 	}
+	else if (data == COMMAND_12_PP4B)
+	{
+		LOGMASKED(LOG_SPI, "Set SPI to PP4B (Page Program, 4-byte address)\n");
+		m_spi_state = COMMAND_02_PP;
+		m_cmd_addr_length = 4;
+	}
 	else if (data == COMMAND_11_UNKNOWN)
 	{
 		LOGMASKED(LOG_SPI, "Set SPI to COMMAND_11_UNKNOWN\n");
@@ -124,6 +149,12 @@ void generic_spi_flash_device::get_command(u8 data)
 	{
 		LOGMASKED(LOG_SPI, "Set SPI to SE (Sector Erase)\n");
 		m_spi_state = COMMAND_20_SE;
+	}
+	else if (data == COMMAND_21_SE4B)
+	{
+		LOGMASKED(LOG_SPI, "Set SPI to SE4B (Sector Erase, 4-byte address)\n");
+		m_spi_state = COMMAND_20_SE;
+		m_cmd_addr_length = 4;
 	}
 	else if (data == COMMAND_31_UNKNOWN)
 	{
@@ -163,8 +194,9 @@ void generic_spi_flash_device::get_command(u8 data)
 	}
 	else if (data == COMMAND_99_RESET)
 	{
-		// must be issued after 66
+		// must be issued after 66; the part goes back to 3-byte addresses
 		LOGMASKED(LOG_SPI, "Set SPI to RESET\n");
+		m_addr_length = 3;
 		m_spi_state = READY_FOR_COMMAND;
 	}
 	else if (data == COMMAND_AB_RDP)
@@ -182,10 +214,11 @@ void generic_spi_flash_device::get_command(u8 data)
 		LOGMASKED(LOG_SPI, "Set SPI to 4READ (Quad I/O read with configurable dummy bytes)\n");
 		m_spi_state = COMMAND_EB_4READ;
 	}
-	else if (data == COMMAND_EC_UNKNOWN)
+	else if (data == COMMAND_EC_4READ4B)
 	{
-		LOGMASKED(LOG_SPI, "Set SPI to COMMAND_EC_UNKNOWN\n");
-		m_spi_state = COMMAND_EC_UNKNOWN;
+		LOGMASKED(LOG_SPI, "Set SPI to 4READ4B (Quad I/O read, 4-byte address)\n");
+		m_spi_state = COMMAND_EB_4READ;
+		m_cmd_addr_length = 4;
 	}
 	else if (data == COMMAND_FF_CRMR)
 	{
@@ -222,7 +255,7 @@ u8 generic_spi_flash_device::next_bitbang_byte() const
 	switch (m_spi_state)
 	{
 	case COMMAND_03_READ:
-		if (m_spi_state_step >= m_addr_length && m_spiptr && m_length)
+		if (m_spi_state_step >= m_cmd_addr_length && m_spiptr && m_length)
 			return m_spiptr[m_spi_addr & (m_length - 1)];
 		break;
 
@@ -230,12 +263,12 @@ u8 generic_spi_flash_device::next_bitbang_byte() const
 		return m_spi_state_step ? 0x00 : m_spi_statusreg;
 
 	case COMMAND_0B_FAST_READ:
-		if (m_spi_state_step >= m_addr_length + 1 && m_spiptr && m_length)
+		if (m_spi_state_step >= m_cmd_addr_length + 1 && m_spiptr && m_length)
 			return m_spiptr[m_spi_addr & (m_length - 1)];
 		break;
 
 	case COMMAND_15_RDCR:
-		return m_spi_configreg;
+		return config_register();
 
 	case COMMAND_35_RDSR2:
 		return m_spi_configreg;
@@ -246,7 +279,7 @@ u8 generic_spi_flash_device::next_bitbang_byte() const
 		break;
 
 	case COMMAND_EB_4READ:
-		if (m_spi_state_step >= m_addr_length + 3 && m_spiptr && m_length)
+		if (m_spi_state_step >= m_cmd_addr_length + 3 && m_spiptr && m_length)
 			return m_spiptr[m_spi_addr & (m_length - 1)];
 		break;
 	}
@@ -310,12 +343,13 @@ int generic_spi_flash_device::so_r() const
 }
 
 // Collect the command's address, which is three bytes normally but four when
-// the part has been put in 4-byte address mode (parts larger than 128Mbit
-// need it as the 24-bit address can no longer reach the whole device).
+// the part has been put in 4-byte address mode or for a 4-byte address
+// command (parts larger than 128Mbit need them as the 24-bit address can no
+// longer reach the whole device).
 // Returns true while address bytes are still being consumed.
 bool generic_spi_flash_device::collect_address(u8 data)
 {
-	if (m_spi_state_step < m_addr_length)
+	if (m_spi_state_step < m_cmd_addr_length)
 	{
 		if (m_spi_state_step == 0)
 			m_spi_addr = 0;
@@ -339,7 +373,7 @@ void generic_spi_flash_device::process_hsread_command(u8 data)
 	if (collect_address(data))
 		return;
 
-	if (m_spi_state_step < m_addr_length + 1)
+	if (m_spi_state_step < m_cmd_addr_length + 1)
 	{
 		/* dummy */  m_spi_state_step++;
 		return;
@@ -354,7 +388,7 @@ void generic_spi_flash_device::process_read4_command(u8 data)
 	if (collect_address(data))
 		return;
 
-	if (m_spi_state_step < m_addr_length + 3)
+	if (m_spi_state_step < m_cmd_addr_length + 3)
 	{
 		/* dummy */  m_spi_state_step++;
 		return;
@@ -385,7 +419,7 @@ void generic_spi_flash_device::process_sector_erase_command(u8 data)
 {
 	if (collect_address(data))
 	{
-		if (m_spi_state_step == m_addr_length)
+		if (m_spi_state_step == m_cmd_addr_length)
 		{
 			LOGMASKED(LOG_SPI, "SPI set to Erase Sector with address %08x\n", m_spi_addr);
 			if ((m_spi_statusreg & 0x02) && m_spiptr)
@@ -445,13 +479,20 @@ void generic_spi_flash_device::process_status_read_command(u8 data)
 	}
 }
 
+// RDCR as on Macronix parts, where bit 5 (4BYTE) shows the part is in 4-byte
+// address mode
+u8 generic_spi_flash_device::config_register() const
+{
+	return m_spi_configreg | ((m_addr_length == 4) ? 0x20 : 0x00);
+}
+
 void generic_spi_flash_device::process_config_read_command(u8 data)
 {
 	switch (m_spi_state_step)
 	{
 	case 0x00:
 		LOGMASKED(LOG_SPI, "process_config_read_command\n");
-		m_spi_latch = m_spi_configreg;
+		m_spi_latch = config_register();
 		m_spi_state = READY_FOR_COMMAND;
 		break;
 	}
@@ -574,9 +615,6 @@ void generic_spi_flash_device::write(u8 data)
 
 	case COMMAND_EB_4READ:
 		process_read4_command(data);
-		break;
-
-	case COMMAND_EC_UNKNOWN:
 		break;
 	}
 }

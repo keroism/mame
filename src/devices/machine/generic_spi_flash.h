@@ -66,12 +66,16 @@ private:
 		COMMAND_06_WREN = 0x06,
 
 		COMMAND_0B_FAST_READ = 0x0b,
+		COMMAND_0C_FAST_READ4B = 0x0c,
 
 		COMMAND_11_UNKNOWN = 0x11, // wiwcs
+		COMMAND_12_PP4B = 0x12,
+		COMMAND_13_READ4B = 0x13,
 
 		COMMAND_15_RDCR = 0x15,
 
 		COMMAND_20_SE = 0x20,
+		COMMAND_21_SE4B = 0x21,
 
 		COMMAND_31_UNKNOWN = 0x31,
 
@@ -99,7 +103,7 @@ private:
 
 		COMMAND_EB_4READ = 0xeb,
 
-		COMMAND_EC_UNKNOWN = 0xec,
+		COMMAND_EC_4READ4B = 0xec,
 		COMMAND_FF_CRMR = 0xff,
 	};
 
@@ -116,13 +120,15 @@ private:
 	void process_status2_read_command(u8 data);
 	void process_status_rdid_command(u8 data);
 	void process_config_read_command(u8 data);
+	u8 config_register() const;
 	u8 next_bitbang_byte() const;
 
 	u32 m_spi_addr;
 	u8 m_spi_state;
 	u8 m_spi_latch;
 	u8 m_spi_state_step;
-	u8 m_addr_length;
+	u8 m_addr_length; // in the address mode set by EN4B and EX4B
+	u8 m_cmd_addr_length; // for the command in progress
 	u8 m_spi_statusreg;
 	u8 m_spi_configreg;
 	u8 m_bitbang_cs;
