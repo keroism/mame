@@ -145,6 +145,8 @@ void generalplus_gpl951xx_device::spifc_cmd_w(u16 data)
 	// records with byte-wise wo_addr transactions.
 	if (!(m_spifc_para & 0x1000) || (data & 0xff) == 0x02)
 	{
+		if (m_spifc_ctrl2 & 0xff00) // extended address range, see P_SPIFC_Ctrl2
+			m_spi_out((m_spifc_addr >> 24) & 0xff);
 		m_spi_out((m_spifc_addr >> 16) & 0xff);
 		m_spi_out((m_spifc_addr >> 8) & 0xff);
 		m_spi_out((m_spifc_addr >> 0) & 0xff);
@@ -328,6 +330,12 @@ void generalplus_gpl951xx_device::spifc_timing_w(u16 data)
 // 15-8  Ear[7:0] - Extend address range from 24 bits to 32-bits
 // 7-1
 // 0     en - SPF flash controller enable
+//
+// With Ear set the SPIFC sends 4-byte addresses, for the 4-byte address
+// commands of flash parts larger than 128Mbit. The pokgoget boot code sets
+// it to FFh for a part that reports 256Mbit or more in its RDID capacity
+// byte, and its flash code picks the 4-byte address commands (13h, 21h,
+// ECh...) over their 3-byte address forms whenever it's set.
 
 u16 generalplus_gpl951xx_device::spifc_ctrl2_r()
 {
@@ -1066,7 +1074,9 @@ void generalplus_gpl951xx_device::tft_ctrl_w(u16 data)
 // signals the end of the frame when the transfer completes. punirune builds
 // its sprite list in the main loop and copies it to the PPU from that
 // interrupt, which only works out if the interrupt follows the push rather
-// than coming from free running video timing.
+// than coming from free running video timing. The frame end stays flagged
+// until the game acknowledges it: pokebala sometimes takes over 500us to get
+// to it, and waits for it forever if it goes away.
 void generalplus_gpl951xx_device::tft_transfer_single()
 {
 	const rectangle visarea = m_screen->visible_area();
@@ -1076,22 +1086,12 @@ void generalplus_gpl951xx_device::tft_transfer_single()
 	m_tft_single_mode = true;
 
 	// the I80 write cycle takes a few system clocks per byte
-	m_tft_timer->adjust(attotime::from_ticks(bytes * 4, clock() * 2), 0);
+	m_tft_timer->adjust(attotime::from_ticks(bytes * 4, clock() * 2));
 }
 
 TIMER_DEVICE_CALLBACK_MEMBER(generalplus_gpl951xx_device::tft_transfer_cb)
 {
-	if (param == 0)
-	{
-		// hold the frame end state for a while, as the video timing would
-		// during its blanking period
-		m_spg_video->vblank(1);
-		m_tft_timer->adjust(attotime::from_usec(500), 1);
-	}
-	else
-	{
-		m_spg_video->vblank(0);
-	}
+	m_spg_video->vblank(1);
 }
 
 u32 generalplus_gpl951xx_device::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)
@@ -1796,9 +1796,11 @@ void generalplus_gpl951xx_device::io_keyen_w(u16 data)
 
 // Key change wake sources (not in the GPL951 datasheet header, but used by the
 // GPL95101 games; enable/status bit layouts inferred from the values written:
-// 78a7/78ab bits 15-8 follow IOB key change enable bits 7-0 (punirune arms the
-// d-pad, 786f = 001e paired with 78a7 = 1e00), 78aa/78ae follow the IOF key
-// change enable directly (788f = 8000 for the button on IOF15, 78aa = 8000).
+// 78a7/78ab bits 7-0 follow IOA key change enable bits 7-0 (pokeissh arms its
+// button, 7867 = 0002 paired with 78a7 = 0002, pokemech 7867 = 0001 with
+// 78a7 = 0001), bits 15-8 follow IOB bits 7-0 (punirune arms the d-pad,
+// 786f = 001e paired with 78a7 = 1e00), 78aa/78ae follow the IOF key change
+// enable directly (788f = 8000 for the button on IOF15, 78aa = 8000).
 // The status registers are write-1-to-clear, the games write back the value
 // they read to acknowledge.
 
@@ -1831,8 +1833,9 @@ void generalplus_gpl951xx_device::key_change_enable2_w(u16 data)
 // within microseconds, an edge-only latch would always be lost
 u16 generalplus_gpl951xx_device::key_change_status1()
 {
-	const u16 live = (m_port_in[1]() ^ m_keych_ref[1]) & m_io_keyen[1];
-	return m_keych_status1 | ((live & 0x00ff) << 8);
+	const u16 live_a = (m_port_in[0]() ^ m_keych_ref[0]) & m_io_keyen[0];
+	const u16 live_b = (m_port_in[1]() ^ m_keych_ref[1]) & m_io_keyen[1];
+	return m_keych_status1 | (live_a & 0x00ff) | ((live_b & 0x00ff) << 8);
 }
 
 u16 generalplus_gpl951xx_device::key_change_status2()
@@ -1881,11 +1884,13 @@ void generalplus_gpl951xx_device::sample_key_change()
 		// 78a7/78aa enable registers only gate the wake condition (punirune
 		// briefly disarms them while checking for wake events every sleep
 		// cycle, presses landing in that window must not be lost)
-		if (port == 1) // IOB
+		if (port == 0) // IOA
+			m_keych_status1 |= diff & 0x00ff;
+		else if (port == 1) // IOB
 			m_keych_status1 |= (diff & 0x00ff) << 8;
 		else if (port == 5) // IOF
 			m_keych_status2 |= diff;
-		// key change behavior on the other ports is unobserved
+		// key change behavior on IOC-IOE is unobserved
 	}
 
 	halt_wake_check();
@@ -2253,13 +2258,15 @@ u16 generalplus_gpl951xx_device::spi_direct_bank_r(offs_t offset)
 	if (!m_spiregion)
 		return 0x0000;
 
-	// the banked window continues seamlessly from the end of the directly
-	// mapped area; bit 1 of the bank register then selects the 4MB half of
-	// the part. punirune streams its speech with the bank at 1 (which leaves
-	// the half unchanged), while pockrmsr reads its save from the upper half
-	// with the bank at 2.
-	offset += 0x1f7000;
-	offset += (m_spi_bank >> 1) * 0x200000;
+	// The window shows the 4MB page of the CPU's view of the flash that the
+	// bank register selects, where the flash starts at 0x9000, so page 1
+	// continues seamlessly from the end of the directly mapped area. Bank 0
+	// acts as bank 1: punirune and tamasmrt read through the window with it
+	// as a continuation of the direct area. pockrmsr reads its save from the
+	// upper half of its 8MB part with the bank at 2, and pokgoget reads its
+	// save from the top of its 32MB part with the bank at 15, which wraps.
+	const u32 page = m_spi_bank ? m_spi_bank : 1;
+	offset += (page << 21) - 0x9000;
 
 	u16 ret = (m_spiregion[((offset * 2) + 0) & (m_spisize-1)]) | (m_spiregion[((offset * 2) + 1) & (m_spisize-1)] << 8);
 	return ret;
