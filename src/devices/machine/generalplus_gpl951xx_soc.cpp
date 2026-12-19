@@ -1804,9 +1804,11 @@ void generalplus_gpl951xx_device::io_keyen_w(u16 data)
 
 // Key change wake sources (not in the GPL951 datasheet header, but used by the
 // GPL95101 games; enable/status bit layouts inferred from the values written:
-// 78a7/78ab bits 15-8 follow IOB key change enable bits 7-0 (punirune arms the
-// d-pad, 786f = 001e paired with 78a7 = 1e00), 78aa/78ae follow the IOF key
-// change enable directly (788f = 8000 for the button on IOF15, 78aa = 8000).
+// 78a7/78ab bits 7-0 follow IOA key change enable bits 7-0 (pokeissh arms its
+// button, 7867 = 0002 paired with 78a7 = 0002, pokemech 7867 = 0001 with
+// 78a7 = 0001), bits 15-8 follow IOB bits 7-0 (punirune arms the d-pad,
+// 786f = 001e paired with 78a7 = 1e00), 78aa/78ae follow the IOF key change
+// enable directly (788f = 8000 for the button on IOF15, 78aa = 8000).
 // The status registers are write-1-to-clear, the games write back the value
 // they read to acknowledge.
 
@@ -1839,8 +1841,9 @@ void generalplus_gpl951xx_device::key_change_enable2_w(u16 data)
 // within microseconds, an edge-only latch would always be lost
 u16 generalplus_gpl951xx_device::key_change_status1()
 {
-	const u16 live = (m_port_in[1]() ^ m_keych_ref[1]) & m_io_keyen[1];
-	return m_keych_status1 | ((live & 0x00ff) << 8);
+	const u16 live_a = (m_port_in[0]() ^ m_keych_ref[0]) & m_io_keyen[0];
+	const u16 live_b = (m_port_in[1]() ^ m_keych_ref[1]) & m_io_keyen[1];
+	return m_keych_status1 | (live_a & 0x00ff) | ((live_b & 0x00ff) << 8);
 }
 
 u16 generalplus_gpl951xx_device::key_change_status2()
@@ -1889,11 +1892,13 @@ void generalplus_gpl951xx_device::sample_key_change()
 		// 78a7/78aa enable registers only gate the wake condition (punirune
 		// briefly disarms them while checking for wake events every sleep
 		// cycle, presses landing in that window must not be lost)
-		if (port == 1) // IOB
+		if (port == 0) // IOA
+			m_keych_status1 |= diff & 0x00ff;
+		else if (port == 1) // IOB
 			m_keych_status1 |= (diff & 0x00ff) << 8;
 		else if (port == 5) // IOF
 			m_keych_status2 |= diff;
-		// key change behavior on the other ports is unobserved
+		// key change behavior on IOC-IOE is unobserved
 	}
 
 	halt_wake_check();
