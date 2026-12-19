@@ -197,6 +197,47 @@ private:
 	u16 m_portc_out = 0;
 };
 
+
+// The Monster Balls have a Decide button on the front and Left and Right
+// buttons on the back, on IOA1, IOA0 and IOA2. The ball springs open when its
+// latch is released, either by Decide, which pushes the latch as on a real
+// Poke Ball, or by a solenoid on IOB4 (IOB5 on pokeissh), and IOA3 reads high
+// while it's closed. The game drives the solenoid only while IOA3 reads the
+// ball closed: pokgoget fires it at power on, when Decide is pressed with the
+// ball closed, and when a catch is over, after shaking the closed ball with
+// the vibration motor on IOB5. pokeissh sleeps until Decide wakes it, and
+// goes back to sleep unless Decide is still held with the ball open once it
+// has started up. It also wakes on IOF15, which it doesn't read. A real time
+// clock at A2h on I2C on IOF13 and IOF14 (SCL and SDA) isn't emulated
+// (pokgoget, a PCF8563 or a part compatible with it), and neither is the
+// motion sensor at 6Ch on the same lines (pokemech, a Senodia SH3001 or a
+// part compatible with it), which pokemech needs to play.
+class pokeball_state : public generalplus_gpl951xx_game_state
+{
+public:
+	pokeball_state(const machine_config &mconfig, device_type type, const char *tag) :
+		generalplus_gpl951xx_game_state(mconfig, type, tag)
+	{
+	}
+
+	void pokeball(machine_config &config) ATTR_COLD;
+	void pokeissh(machine_config &config) ATTR_COLD;
+
+	int ball_closed_r() { return m_ball_closed ? 1 : 0; }
+	DECLARE_INPUT_CHANGED_MEMBER(decide_changed);
+	DECLARE_INPUT_CHANGED_MEMBER(close_ball);
+
+protected:
+	virtual void machine_start() override ATTR_COLD;
+
+private:
+	bool latch_released() const { return BIT(m_iob_out, m_solenoid_bit) || BIT(m_io[0]->read(), 1); }
+	void portb_w(u16 data);
+
+	u8 m_solenoid_bit = 4; // IOB bit driving the latch solenoid
+	bool m_ball_closed = true; // the toy is put away closed
+};
+
 u32 generalplus_gpl951xx_game_state::bftetris_screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)
 {
 	return m_lcdc->render_to_bitmap(screen, bitmap, cliprect);
@@ -414,6 +455,34 @@ u16 tamasmrt_state::accel_r()
 	return u16(s16(std::lround(mg)));
 }
 
+void pokeball_state::machine_start()
+{
+	generalplus_gpl951xx_game_state::machine_start();
+
+	save_item(NAME(m_ball_closed));
+}
+
+INPUT_CHANGED_MEMBER(pokeball_state::decide_changed)
+{
+	if (newval)
+		m_ball_closed = false;
+}
+
+INPUT_CHANGED_MEMBER(pokeball_state::close_ball)
+{
+	// the latch only catches while nothing holds it released
+	if (newval && !latch_released())
+		m_ball_closed = true;
+}
+
+void pokeball_state::portb_w(u16 data)
+{
+	generalplus_gpl951xx_game_state::portb_w(data);
+
+	if (BIT(data, m_solenoid_bit))
+		m_ball_closed = false;
+}
+
 // default port structure for debugging inputs
 #define DEBUG_PORT(_name) \
 	PORT_START(#_name) \
@@ -535,6 +604,39 @@ static INPUT_PORTS_START( bfspyhnt )
 
 	PORT_MODIFY("IN2")
 	PORT_BIT( 0x4000, IP_ACTIVE_HIGH, IPT_BUTTON2 )
+INPUT_PORTS_END
+
+static INPUT_PORTS_START( pokeball )
+	PORT_INCLUDE( base )
+
+	PORT_MODIFY("IN0")
+	PORT_BIT( 0x0001, IP_ACTIVE_HIGH, IPT_BUTTON2 ) PORT_NAME("Left")
+	PORT_BIT( 0x0002, IP_ACTIVE_HIGH, IPT_BUTTON1 ) PORT_NAME("Decide") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(pokeball_state::decide_changed), 0)
+	PORT_BIT( 0x0004, IP_ACTIVE_HIGH, IPT_BUTTON3 ) PORT_NAME("Right")
+	PORT_BIT( 0x0008, IP_ACTIVE_HIGH, IPT_CUSTOM ) PORT_READ_LINE_MEMBER(FUNC(pokeball_state::ball_closed_r))
+
+	PORT_START("BALL")
+	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_BUTTON4 ) PORT_NAME("Close Ball") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(pokeball_state::close_ball), 0)
+
+	PORT_MODIFY("ADC5") // battery voltage sense, the game warns of a flat battery and powers off at 0x8000 and below
+	PORT_CONFNAME( 0xffff, 0xa000, "Battery Level" )
+	PORT_CONFSETTING(      0xa000, "Normal" )
+	PORT_CONFSETTING(      0x0000, "Empty" )
+INPUT_PORTS_END
+
+// the ball doesn't open, and Decide moves to IOA0
+static INPUT_PORTS_START( pokemech )
+	PORT_INCLUDE( base )
+
+	PORT_MODIFY("IN0")
+	PORT_BIT( 0x0001, IP_ACTIVE_HIGH, IPT_BUTTON1 ) PORT_NAME("Decide")
+	PORT_BIT( 0x0002, IP_ACTIVE_HIGH, IPT_BUTTON2 ) PORT_NAME("Left")
+	PORT_BIT( 0x0004, IP_ACTIVE_HIGH, IPT_BUTTON3 ) PORT_NAME("Right")
+
+	PORT_MODIFY("ADC0") // battery voltage sense, the game warns of a flat battery and powers off at 0x8800 and below
+	PORT_CONFNAME( 0xffff, 0xa000, "Battery Level" )
+	PORT_CONFSETTING(      0xa000, "Normal" )
+	PORT_CONFSETTING(      0x0000, "Empty" )
 INPUT_PORTS_END
 
 static INPUT_PORTS_START( puni )
@@ -878,6 +980,21 @@ void generalplus_gpl951xx_game_state::poke(machine_config &config)
 	m_genspi->set_jedec_manufacturer(0xc2);
 	m_genspi->set_jedec_memtype(0x20);
 	m_genspi->set_jedec_capacity(0x19);
+
+	m_screen->set_visarea(0, 128-1, 0, 128-1); // the games set the PPU up for 128x128
+	m_screen->set_physical_aspect(1, 1);
+}
+
+void pokeball_state::pokeball(machine_config &config)
+{
+	poke(config);
+	m_maincpu->portb_out().set(FUNC(pokeball_state::portb_w));
+}
+
+void pokeball_state::pokeissh(machine_config &config)
+{
+	pokeball(config);
+	m_solenoid_bit = 5;
 }
 
 void generalplus_gpl951xx_game_state::pixlstar(machine_config &config)
@@ -1315,13 +1432,13 @@ CONS(2021, flufflav, 0,        0, flufflav, bubltea, generalplus_gpl951xx_game_s
 CONS(2021, pockrmsr,  0,        0, puni, pockrmsr, generalplus_gpl951xx_game_state, empty_init, "Bandai", "Pocket Room - Sanrio Characters (Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
 
 // Pocket Monsters ガチッとゲットだぜ! モンスターボールゴー! - Pocket Monsters is printed on the inner shell, but not the box?
-CONS(2021, pokgoget, 0,        0, poke, bfspyhnt, generalplus_gpl951xx_game_state, empty_init, "Takara Tomy", "Gachitto Get da ze! Monster Ball Go! (210406, Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
+CONS(2021, pokgoget, 0,        0, pokeball, pokeball, pokeball_state, empty_init, "Takara Tomy", "Gachitto Get da ze! Monster Ball Go! (210406, Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
 // ガチッとゲットだぜ! モンスターボール
-CONS(2021, pokebala, 0,        0, poke, bfspyhnt, generalplus_gpl951xx_game_state, empty_init, "Takara Tomy", "Gachitto Get da ze! Monster Ball (Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
+CONS(2021, pokebala, 0,        0, pokeball, pokeball, pokeball_state, empty_init, "Takara Tomy", "Gachitto Get da ze! Monster Ball (Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
 // ポケモンといっしょ！モンスターボール
-CONS(2021, pokeissh, 0,        0, poke, bfspyhnt, generalplus_gpl951xx_game_state, empty_init, "Takara Tomy", u8"Pokémon to Issho! Monster Ball (Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
+CONS(2021, pokeissh, 0,        0, pokeissh, pokeball, pokeball_state, empty_init, "Takara Tomy", u8"Pokémon to Issho! Monster Ball (Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
 // めちゃナゲ! モンスターボール
-CONS(2021, pokemech, 0,        0, poke, bfspyhnt, generalplus_gpl951xx_game_state, empty_init, "Takara Tomy", "Mecha Nage! Monster Ball (Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
+CONS(2021, pokemech, 0,        0, poke, pokemech, generalplus_gpl951xx_game_state, empty_init, "Takara Tomy", "Mecha Nage! Monster Ball (Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
 
 // 2020 (device) / 2021 (box) version of Sumikko Gurashi a cloud shaped device
 // Sumikko Gurashi - Sumikko Catch (すみっコぐらし すみっコキャッチ)
