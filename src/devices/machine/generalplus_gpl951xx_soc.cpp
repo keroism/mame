@@ -145,6 +145,8 @@ void generalplus_gpl951xx_device::spifc_cmd_w(u16 data)
 	// records with byte-wise wo_addr transactions.
 	if (!(m_spifc_para & 0x1000) || (data & 0xff) == 0x02)
 	{
+		if (m_spifc_ctrl2 & 0xff00) // extended address range, see P_SPIFC_Ctrl2
+			m_spi_out((m_spifc_addr >> 24) & 0xff);
 		m_spi_out((m_spifc_addr >> 16) & 0xff);
 		m_spi_out((m_spifc_addr >> 8) & 0xff);
 		m_spi_out((m_spifc_addr >> 0) & 0xff);
@@ -328,6 +330,12 @@ void generalplus_gpl951xx_device::spifc_timing_w(u16 data)
 // 15-8  Ear[7:0] - Extend address range from 24 bits to 32-bits
 // 7-1
 // 0     en - SPF flash controller enable
+//
+// With Ear set the SPIFC sends 4-byte addresses, for the 4-byte address
+// commands of flash parts larger than 128Mbit. The pokgoget boot code sets
+// it to FFh for a part that reports 256Mbit or more in its RDID capacity
+// byte, and its flash code picks the 4-byte address commands (13h, 21h,
+// ECh...) over their 3-byte address forms whenever it's set.
 
 u16 generalplus_gpl951xx_device::spifc_ctrl2_r()
 {
@@ -2253,13 +2261,15 @@ u16 generalplus_gpl951xx_device::spi_direct_bank_r(offs_t offset)
 	if (!m_spiregion)
 		return 0x0000;
 
-	// the banked window continues seamlessly from the end of the directly
-	// mapped area; bit 1 of the bank register then selects the 4MB half of
-	// the part. punirune streams its speech with the bank at 1 (which leaves
-	// the half unchanged), while pockrmsr reads its save from the upper half
-	// with the bank at 2.
-	offset += 0x1f7000;
-	offset += (m_spi_bank >> 1) * 0x200000;
+	// The window shows the 4MB page of the CPU's view of the flash that the
+	// bank register selects, where the flash starts at 0x9000, so page 1
+	// continues seamlessly from the end of the directly mapped area. Bank 0
+	// acts as bank 1: punirune and tamasmrt read through the window with it
+	// as a continuation of the direct area. pockrmsr reads its save from the
+	// upper half of its 8MB part with the bank at 2, and pokgoget reads its
+	// save from the top of its 32MB part with the bank at 15, which wraps.
+	const u32 page = m_spi_bank ? m_spi_bank : 1;
+	offset += (page << 21) - 0x9000;
 
 	u16 ret = (m_spiregion[((offset * 2) + 0) & (m_spisize-1)]) | (m_spiregion[((offset * 2) + 1) & (m_spisize-1)] << 8);
 	return ret;

@@ -763,9 +763,11 @@ static INPUT_PORTS_START( dsgnpal )
 	PORT_BIT( 0xffff, IP_ACTIVE_LOW, IPT_UNKNOWN )
 INPUT_PORTS_END
 
+// the SPIFC frames each command with the chip select, which ends the one
+// before it but leaves the part's modes, such as 4-byte addressing, alone
 void generalplus_gpl951xx_game_state::spi_reset(u8 data)
 {
-	m_genspi->reset();
+	m_genspi->set_ready();
 }
 
 void generalplus_gpl951xx_game_state::spi_access_from_soc(u8 data)
