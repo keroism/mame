@@ -680,22 +680,39 @@ void generalplus_gpl951xx_device::timer_ctrl_w(u16 data)
 	update_interrupts(1);
 }
 
+// The count is clocked by source A and source B together. Only one of them
+// is taken to clock it: source A, unless it's held high, when source B does
+// (tamasmrt's firmware updater times its card reads this way, at 256Hz).
+// 0 is returned for the time bases, the other logic levels, overflow
+// chaining and the external sources, which aren't emulated.
+// (SYSCLK is twice the unSP clock, so SYSCLK/2 is simply clock())
+double generalplus_gpl951xx_device::timer_source_hz(u16 ctrl) const
+{
+	switch (ctrl & 0x000f)
+	{
+	case 0x0: return clock();         // SYSCLK/2
+	case 0x1: return clock() / 128.0; // SYSCLK/256
+	case 0x2: return 32768.0;
+	case 0x3: return 8192.0;
+	case 0x4: return 4096.0;
+	case 0x5: // logic high
+		switch ((ctrl & 0x0070) >> 4)
+		{
+		case 0x0: return 2048.0;
+		case 0x1: return 1024.0;
+		case 0x2: return 256.0;
+		default: return 0.0;
+		}
+	default: return 0.0;
+	}
+}
+
 attotime generalplus_gpl951xx_device::timer_period(int timer, u16 ctrl)
 {
 	// the timer counts up from the preload value and overflows after
 	// (0x10000 - preload) counts of the selected source A
-	// (SYSCLK is twice the unSP clock, so SYSCLK/2 is simply clock())
 	const u32 counts = 0x10000 - m_timer_preload[timer];
-	double srcfreq = 0.0;
-	switch (ctrl & 0x000f)
-	{
-	case 0x0: srcfreq = clock(); break;         // SYSCLK/2
-	case 0x1: srcfreq = clock() / 128.0; break; // SYSCLK/256
-	case 0x2: srcfreq = 32768.0; break;
-	case 0x3: srcfreq = 8192.0; break;
-	case 0x4: srcfreq = 4096.0; break;
-	default: break; // logic levels, overflow chaining and external sources aren't useful periods
-	}
+	const double srcfreq = timer_source_hz(ctrl);
 
 	if (srcfreq != 0.0)
 		return attotime::from_hz(srcfreq / counts);
@@ -758,11 +775,21 @@ void generalplus_gpl951xx_device::timer_ccpb_ctrl_w(u16 data)
 	logerror("%s: timer%c_ccpb_ctrl_w %04x\n", machine().describe_context(), 'a'+Timer, data);
 }
 
+// The count runs up from the preload at the source A rate and goes back to
+// the preload as it overflows. tamasmrt times out its card transfers on
+// Timer A's count, so it has to move at the right rate: a count that jumped
+// about would end a transfer at random.
 template<int Timer>
 u16 generalplus_gpl951xx_device::timer_upcount_r()
 {
-	logerror("%s: timera_upcount_r\n", machine().describe_context(), 'a'+Timer);
-	return machine().rand();
+	const u16 ctrl = m_timer_ctrl[Timer];
+	const double srcfreq = timer_source_hz(ctrl);
+	if (!BIT(ctrl, 13) || srcfreq == 0.0)
+		return m_timer_preload[Timer];
+
+	const u32 counts = 0x10000 - m_timer_preload[Timer];
+	const u64 ticks = u64(m_timer[Timer]->elapsed().as_double() * srcfreq);
+	return m_timer_preload[Timer] + (ticks % counts);
 }
 
 
