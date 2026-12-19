@@ -1074,7 +1074,9 @@ void generalplus_gpl951xx_device::tft_ctrl_w(u16 data)
 // signals the end of the frame when the transfer completes. punirune builds
 // its sprite list in the main loop and copies it to the PPU from that
 // interrupt, which only works out if the interrupt follows the push rather
-// than coming from free running video timing.
+// than coming from free running video timing. The frame end stays flagged
+// until the game acknowledges it: pokebala sometimes takes over 500us to get
+// to it, and waits for it forever if it goes away.
 void generalplus_gpl951xx_device::tft_transfer_single()
 {
 	const rectangle visarea = m_screen->visible_area();
@@ -1084,22 +1086,12 @@ void generalplus_gpl951xx_device::tft_transfer_single()
 	m_tft_single_mode = true;
 
 	// the I80 write cycle takes a few system clocks per byte
-	m_tft_timer->adjust(attotime::from_ticks(bytes * 4, clock() * 2), 0);
+	m_tft_timer->adjust(attotime::from_ticks(bytes * 4, clock() * 2));
 }
 
 TIMER_DEVICE_CALLBACK_MEMBER(generalplus_gpl951xx_device::tft_transfer_cb)
 {
-	if (param == 0)
-	{
-		// hold the frame end state for a while, as the video timing would
-		// during its blanking period
-		m_spg_video->vblank(1);
-		m_tft_timer->adjust(attotime::from_usec(500), 1);
-	}
-	else
-	{
-		m_spg_video->vblank(0);
-	}
+	m_spg_video->vblank(1);
 }
 
 u32 generalplus_gpl951xx_device::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)
