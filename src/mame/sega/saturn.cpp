@@ -473,7 +473,7 @@ void saturn_state::dot_select_w(int state)
 
 	m_scu->set_unscaled_clock(xtal);
 
-//	m_vdp1->set_unscaled_clock(xtal);
+//  m_vdp1->set_unscaled_clock(xtal);
 	m_vdp2->set_unscaled_clock(xtal);
 	m_vdp2->set_dotsel(!state);
 
@@ -622,7 +622,7 @@ void saturn_state::vdp1_clear_framebuffer( int which_framebuffer )
 	start_y = VDP1_EWLR_Y1 * (m_vdp1_legacy.framebuffer_double_interlace+1);
 	end_x = VDP1_EWRR_X3 * ((VDP1_TVM() & 1) ? 16 : 8);
 	end_y = (VDP1_EWRR_Y3+1) * (m_vdp1_legacy.framebuffer_double_interlace+1);
-//  popmessage("%d %d %d %d %d",VDP1_EWLR_X1,VDP1_EWLR_Y1,VDP1_EWRR_X3,VDP1_EWRR_Y3,m_vdp1_legacy.framebuffer_double_interlace);
+	//popmessage("%d %d %d %d %d",VDP1_EWLR_X1,VDP1_EWLR_Y1,VDP1_EWRR_X3,VDP1_EWRR_Y3,m_vdp1_legacy.framebuffer_double_interlace);
 
 	if(VDP1_TVM() & 1)
 	{
@@ -1267,7 +1267,7 @@ finish:
 
 	for ( cury = vdp1_shading_data->sy; cury <= vdp1_shading_data->ey; cury++ )
 	{
-		while( (vdp1_shading_data->scanline[cury].x[0] >> 16) < cliprect.min_x )
+		while( (vdp1_shading_data->scanline[cury].x[0] >> 16) < cliprect.left() )
 		{
 			vdp1_shading_data->scanline[cury].x[0] += (1 << FRAC_SHIFT);
 			vdp1_shading_data->scanline[cury].b[0] += vdp1_shading_data->scanline[cury].db;
@@ -1559,10 +1559,10 @@ void saturn_state::vdp1_fill_slope(const rectangle &cliprect, int patterndata, i
 							int32_t v1, int32_t v2, int32_t slv1, int32_t slv2, int32_t *nv1, int32_t *nv2,
 							int32_t _y1, int32_t y2)
 {
-	if(_y1 > cliprect.max_y)
+	if(_y1 > cliprect.bottom())
 		return;
 
-	if(y2 <= cliprect.min_y) {
+	if(y2 <= cliprect.top()) {
 		int delta = y2-_y1;
 		*nx1 = x1+delta*sl1;
 		*nu1 = u1+delta*slu1;
@@ -1573,18 +1573,18 @@ void saturn_state::vdp1_fill_slope(const rectangle &cliprect, int patterndata, i
 		return;
 	}
 
-	if(y2 > cliprect.max_y)
-		y2 = cliprect.max_y+1;
+	if(y2 > cliprect.bottom())
+		y2 = cliprect.bottom()+1;
 
-	if(_y1 < cliprect.min_y) {
-		int delta = cliprect.min_y - _y1;
+	if(_y1 < cliprect.top()) {
+		int delta = cliprect.top() - _y1;
 		x1 += delta*sl1;
 		u1 += delta*slu1;
 		v1 += delta*slv1;
 		x2 += delta*sl2;
 		u2 += delta*slu2;
 		v2 += delta*slv2;
-		_y1 = cliprect.min_y;
+		_y1 = cliprect.top();
 	}
 
 	if(x1 > x2 || (x1==x2 && sl1 > sl2)) {
@@ -1621,7 +1621,7 @@ void saturn_state::vdp1_fill_slope(const rectangle &cliprect, int patterndata, i
 	}
 
 	while(_y1 < y2) {
-		if(_y1 >= cliprect.min_y) {
+		if(_y1 >= cliprect.top()) {
 			int32_t slux = 0, slvx = 0;
 			int xx1 = x1>>FRAC_SHIFT;
 			int xx2 = x2>>FRAC_SHIFT;
@@ -1632,15 +1632,15 @@ void saturn_state::vdp1_fill_slope(const rectangle &cliprect, int patterndata, i
 				slux = (u2-u1)/delta;
 				slvx = (v2-v1)/delta;
 			}
-			if(xx1 <= cliprect.max_x || xx2 >= cliprect.min_x) {
-				if(xx1 < cliprect.min_x) {
-					int delta = cliprect.min_x-xx1;
+			if(xx1 <= cliprect.right() || xx2 >= cliprect.left()) {
+				if(xx1 < cliprect.left()) {
+					int delta = cliprect.left()-xx1;
 					u += slux*delta;
 					v += slvx*delta;
-					xx1 = cliprect.min_x;
+					xx1 = cliprect.left();
 				}
-				if(xx2 > cliprect.max_x)
-					xx2 = cliprect.max_x;
+				if(xx2 > cliprect.right())
+					xx2 = cliprect.right();
 
 				while(xx1 <= xx2) {
 					(this->*drawpixel)(xx1,_y1, patterndata, (v>>FRAC_SHIFT)*xsize+(u>>FRAC_SHIFT));
@@ -1673,10 +1673,10 @@ void saturn_state::vdp1_fill_line(const rectangle &cliprect, int patterndata, in
 	int xx1 = x1>>FRAC_SHIFT;
 	int xx2 = x2>>FRAC_SHIFT;
 
-	if(y > cliprect.max_y || y < cliprect.min_y)
+	if(!cliprect.containsy(y))
 		return;
 
-	if(xx1 <= cliprect.max_x || xx2 >= cliprect.min_x) {
+	if(xx1 <= cliprect.right() || xx2 >= cliprect.left()) {
 		int32_t slux = 0, slvx = 0;
 		int32_t u = u1;
 		int32_t v = v1;
@@ -1685,14 +1685,14 @@ void saturn_state::vdp1_fill_line(const rectangle &cliprect, int patterndata, in
 			slux = (u2-u1)/delta;
 			slvx = (v2-v1)/delta;
 		}
-		if(xx1 < cliprect.min_x) {
-			int delta = cliprect.min_x-xx1;
+		if(xx1 < cliprect.left()) {
+			int delta = cliprect.left()-xx1;
 			u += slux*delta;
 			v += slvx*delta;
-			xx1 = cliprect.min_x;
+			xx1 = cliprect.left();
 		}
-		if(xx2 > cliprect.max_x)
-			xx2 = cliprect.max_x;
+		if(xx2 > cliprect.right())
+			xx2 = cliprect.right();
 
 		while(xx1 <= xx2) {
 			(this->*drawpixel)(xx1,y,patterndata,(v>>FRAC_SHIFT)*xsize+(u>>FRAC_SHIFT));
@@ -1747,13 +1747,13 @@ void saturn_state::vdp1_fill_quad(const rectangle &cliprect, int patterndata, in
 		return;
 	}
 
-	if(cury > cliprect.max_y)
+	if(cury > cliprect.bottom())
 		return;
-	if(limy <= cliprect.min_y)
+	if(limy <= cliprect.top())
 		return;
 
-	if(limy > cliprect.max_y)
-		limy = cliprect.max_y;
+	if(limy > cliprect.bottom())
+		limy = cliprect.bottom();
 
 	ps1 = pmin+4;
 	ps2 = pmin;
@@ -2165,8 +2165,8 @@ void saturn_state::vdp1_draw_normal_sprite(const rectangle &cliprect, int sprite
 
 	if (VDP1_LOG) logerror ("Drawing Normal Sprite x %04x y %04x xsize %04x ysize %04x patterndata %06x\n",x,y,xsize,ysize,patterndata);
 
-	if ( x > cliprect.max_x ) return;
-	if ( y > cliprect.max_y ) return;
+	if ( x > cliprect.right() ) return;
+	if ( y > cliprect.bottom() ) return;
 
 	shading = read_gouraud_table();
 	if ( shading )
@@ -2193,24 +2193,24 @@ void saturn_state::vdp1_draw_normal_sprite(const rectangle &cliprect, int sprite
 		duy = -xsize;
 		u += xsize*(ysize-1);
 	}
-	if ( y < cliprect.min_y ) //clip y
+	if ( y < cliprect.top() ) //clip y
 	{
 		// draculax user clips a 320x240 sprite for inverted castle map (obviously x & y flipped)
 		// we need to adjust U calculation only to make it align properly,
 		// adjusting ysize will already glitch out flipped doors in gameplay.
-		const int adjust_y = direction & 2 ? y - cliprect.min_y : cliprect.min_y - y;
+		const int adjust_y = (direction & 2) ? (y - cliprect.top()) : (cliprect.top() - y);
 		u += xsize * (adjust_y);
-		ysize -= (cliprect.min_y - y);
-		y = cliprect.min_y;
+		ysize -= (cliprect.top() - y);
+		y = cliprect.top();
 	}
-	if ( x < cliprect.min_x ) //clip x
+	if ( x < cliprect.left() ) //clip x
 	{
-		u += dux*(cliprect.min_x - x);
-		xsize -= (cliprect.min_x - x);
-		x = cliprect.min_x;
+		u += dux*(cliprect.left() - x);
+		xsize -= (cliprect.left() - x);
+		x = cliprect.left();
 	}
-	maxdrawypos = std::min(y+ysize-1,cliprect.max_y);
-	maxdrawxpos = std::min(x+xsize-1,cliprect.max_x);
+	maxdrawypos = std::min(y + ysize - 1, cliprect.bottom());
+	maxdrawxpos = std::min(x + xsize - 1, cliprect.right());
 	for (drawypos = y; drawypos <= maxdrawypos; drawypos++ )
 	{
 		//destline = m_vdp1_legacy.framebuffer_draw_lines[drawypos];
@@ -2233,7 +2233,10 @@ TIMER_CALLBACK_MEMBER(saturn_state::vdp1_draw_end )
 	#if 0
 	if(!(m_scu.ism & IRQ_VDP1_END))
 	{
-		m_maincpu->set_input_line_and_vector(0x2, HOLD_LINE, 0x4d); // SH2
+		// NOTE: Rework to remove the version of set_input_line that also sets the vector.
+		// If this code is uncommented, there'll need to be an IRQ_CALLBACK_MEMBER set up for it.
+		m_irq_vector = 0x4d;
+		m_maincpu->set_input_line(0x2, HOLD_LINE); // SH2
 		scu_do_transfer(6);
 	}
 	else
@@ -7005,8 +7008,10 @@ void saturn_state::vdp2_check_tilemap(bitmap_rgb32 &bitmap, const rectangle &cli
 //  int window_applied = 0;
 	rectangle mycliprect = cliprect;
 
-//	if (current_tilemap.vertical_cell_scroll_enable)
-//		popmessage("%d %d %d %d", current_tilemap.linescroll_enable, current_tilemap.vertical_linescroll_enable, current_tilemap.linezoom_enable, current_tilemap.vertical_cell_scroll_enable);
+#if 0
+	if (current_tilemap.vertical_cell_scroll_enable)
+		popmessage("%d %d %d %d", current_tilemap.linescroll_enable, current_tilemap.vertical_linescroll_enable, current_tilemap.linezoom_enable, current_tilemap.vertical_cell_scroll_enable);
+#endif
 
 	// check for vertical cell scroll enable (sonicjamj)
 	// TODO: it is unknown how this works with vertical linescroll enable too (it may not work?)
@@ -7102,8 +7107,10 @@ void saturn_state::vdp2_check_tilemap(bitmap_rgb32 &bitmap, const rectangle &cli
 		if(current_tilemap.colour_depth == 2 && !current_tilemap.bitmap_enable)
 			popmessage("2048 color mode used on a non-bitmap plane");
 
-//      if(VDP2_SCXDN0 || VDP2_SCXDN1 || VDP2_SCYDN0 || VDP2_SCYDN1)
-//          popmessage("Fractional part scrolling write");
+#if 0
+		if(VDP2_SCXDN0 || VDP2_SCXDN1 || VDP2_SCYDN0 || VDP2_SCYDN1)
+			popmessage("Fractional part scrolling write");
+#endif
 
 		/* capgen2 - Choh Makaimura (obviously) */
 		if(VDP2_MZCTL & 0x1f && POPMESSAGE_DEBUG)
@@ -7126,10 +7133,12 @@ void saturn_state::vdp2_check_tilemap(bitmap_rgb32 &bitmap, const rectangle &cli
 		if(VDP2_SFCCMD && POPMESSAGE_DEBUG)
 			popmessage("Special Color Calculation enable %04x",VDP2_SFCCMD);
 
+#if 0
 		/* cleopatr Transparent Shadow */
 		/* prettyx Back & Transparent Shadow*/
-		//if(VDP2_SDCTL & 0x0120)
-		//  popmessage("%s shadow select bit enabled",VDP2_SDCTL & 0x100 ? "Transparent" : "Back");
+		if(VDP2_SDCTL & 0x0120)
+			popmessage("%s shadow select bit enabled",VDP2_SDCTL & 0x100 ? "Transparent" : "Back");
+#endif
 
 		/* lengris3 bit 3 normal, bit 1 during battle field */
 		/* mslug bit 0 during gameplay */
@@ -7148,17 +7157,21 @@ void saturn_state::vdp2_check_tilemap(bitmap_rgb32 &bitmap, const rectangle &cli
 		if(VDP2_SCRCTL & 0x0101 && POPMESSAGE_DEBUG)
 			popmessage("Vertical cell scroll enable %04x",VDP2_SCRCTL);
 
+#if 0
 		/* magdrop3 0x200 -> color calculation window */
 		/* ideyusmj 0x0303 */
 		/* decathlt 0x088 */
 		/* sexyparo 0x2300 */
-//      if(VDP2_WCTLD & 0x2000)
-//          popmessage("Special window enabled %04x",VDP2_WCTLD);
+		if(VDP2_WCTLD & 0x2000)
+			popmessage("Special window enabled %04x",VDP2_WCTLD);
+#endif
 
+#if 0
 		/* shinfrc3u, aburner2 (doesn't make a proper use tho?) */
 		/* layersec */
-		//if(VDP2_W0LWE || VDP2_W1LWE)
-		//  popmessage("Line Window %s %08x enabled",VDP2_W0LWE ? "0" : "1",VDP2_W0LWTA);
+		if(VDP2_W0LWE || VDP2_W1LWE)
+			popmessage("Line Window %s %08x enabled",VDP2_W0LWE ? "0" : "1",VDP2_W0LWTA);
+#endif
 
 		/* draculax bits 2-4 */
 		/* acstrike bit 5 */
@@ -8390,7 +8403,7 @@ void saturn_state::vdp2_draw_back(bitmap_rgb32 &bitmap, const rectangle &cliprec
 
 	uint8_t interlace = (m_vdp2->get_lsmd() == 3)+1;
 
-//  popmessage("Back screen %08x %08x %08x",m_vdp2->get_bdclmd(),VDP2_BKCLMD,VDP2_BKTA);
+	//popmessage("Back screen %08x %08x %08x",m_vdp2->get_bdclmd(),VDP2_BKCLMD,VDP2_BKTA);
 
 	/* draw black if BDCLMD and DISP are cleared */
 	if(!(m_vdp2->get_bdclmd()) && !(m_vdp2->get_disp()))
@@ -9072,10 +9085,12 @@ void saturn_state::draw_sprites(bitmap_rgb32 &bitmap, const rectangle &cliprect,
 	// - but pukunpa (already) uses mode 1 and wants this enabled, mistake?
 	const bool sprite_window = VDP2_SPWINEN && sprite_type >= 2 && sprite_type <= 7;
 
-//  vdp2_apply_window_on_layer(mycliprect);
+	//vdp2_apply_window_on_layer(mycliprect);
 
-	//if (VDP2_SPWINEN)
-	//	popmessage("(%d %d) enable mask %d type %d | color %d alpha %d shadow %d", interlace_framebuffer, double_x,	sprite_window, sprite_type, sprite_color_mode, alpha_enabled, sprite_shadow);
+#if 0
+	if (VDP2_SPWINEN)
+		popmessage("(%d %d) enable mask %d type %d | color %d alpha %d shadow %d", interlace_framebuffer, double_x, sprite_window, sprite_type, sprite_color_mode, alpha_enabled, sprite_shadow);
+#endif
 
 	// TODO: reminder that this is an unfollowable snippet ...
 	if (interlace_framebuffer == 0 && double_x == 0 )

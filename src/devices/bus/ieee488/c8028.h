@@ -2,7 +2,7 @@
 // copyright-holders:Curt Coder
 /**********************************************************************
 
-	Commodore 8028/MPP-1361 Printer emulation
+    Commodore 8028/MPP-1361 Printer emulation
 
 **********************************************************************/
 
@@ -26,6 +26,8 @@ class c8028_device : public device_t, public device_ieee488_interface
 public:
 	// construction/destruction
 	c8028_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock);
+
+	static constexpr flags_type emulation_flags() { return flags::NOT_WORKING; }
 
 protected:
 	// device-level overrides

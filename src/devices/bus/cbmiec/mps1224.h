@@ -13,6 +13,8 @@
 
 #include "cbmiec.h"
 
+#include "bus/centronics/ctronics.h"
+
 
 
 //**************************************************************************
@@ -21,11 +23,13 @@
 
 // ======================> mps1224_device
 
-class mps1224_device : public device_t, public device_cbm_iec_interface
+class mps1224_device : public device_t, public device_cbm_iec_interface, public device_centronics_peripheral_interface
 {
 public:
 	// construction/destruction
 	mps1224_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock);
+
+	static constexpr flags_type emulation_flags() { return flags::NOT_WORKING; }
 
 protected:
 	// device-level overrides

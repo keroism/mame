@@ -72,11 +72,11 @@ protected:
 	virtual void tlcs900_handle_ad() override;
 	virtual void tlcs900_handle_timers() override;
 
-	void tlcs900_change_tff( int which, int change );
-	int tlcs900_process_hdma( int channel );
+	void tlcs900_change_tff(int which, int change);
+	int tlcs900_process_hdma(int channel);
 	// A micro-DMA channel that owns a vector consumes the request itself, so
 	// the CPU must neither dispatch it nor leave HALT for it.
-	bool hdma_owns_vector( uint8_t vector ) const;
+	bool hdma_owns_vector(uint8_t vector) const;
 	void update_porta();
 
 	// device_disasm_interface overrides
@@ -90,10 +90,12 @@ private:
 	uint8_t trun_r();
 	void trun_w(uint8_t data);
 	void treg01_w(offs_t offset, uint8_t data);
+	uint8_t t01mod_r();
 	void t01mod_w(uint8_t data);
 	uint8_t tffcr_r();
 	void tffcr_w(uint8_t data);
 	void treg23_w(offs_t offset, uint8_t data);
+	uint8_t t23mod_r();
 	void t23mod_w(uint8_t data);
 	uint8_t trdc_r();
 	void trdc_w(uint8_t data);

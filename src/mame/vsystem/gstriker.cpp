@@ -30,9 +30,6 @@ TODO:
 - fix MB60553 priority not actually being set internally
   (required by gstriker coin-up menu, where the title should stay above
   the playfield but behind the ball cursor and "human cup" lettering);
-- gstriker: needs MB60553 wraparound disable in attract mode
-  (title screen logo should be concealed until it actually start the zoom
-  transition);
 - vgoalsoc: stray R/Ws at $15'0000-3 come from the sprite table updater at
   $69326 when a slot entry is 0 (the address computed from $140800 runs past
   the end of sprite RAM), harmless and not protection related;
@@ -40,6 +37,12 @@ TODO:
   first round, in team select (verify);
 - twcup94: the order of the MCU-driven attract mode segments is a best guess,
   see the protection notes;
+
+Notes:
+- vgoalsoc: white flashes during attract mode has a right column black border
+  wrt running feet just afterwards (btanb);
+- vgoalsoc: draws insert coin / credit at Y 224-240 of the text layer when not
+  actually displayed. Another left-over btanb;
 
 ******************************************************************************/
 
@@ -428,6 +431,10 @@ void gstriker_state::twcup94_map(address_map &map)
 	map(0x1c0000, 0x1c0fff).ram().w(m_palette, FUNC(palette_device::write16)).share("palette").mirror(0x00f000);
 
 	map(0x200000, 0x20000f).rw(m_bg, FUNC(mb60553_zooming_tilemap_device::regs_r), FUNC(mb60553_zooming_tilemap_device::regs_w));
+	// control MB60553 behaviour?
+	// - 0x0b (during POST) then 0x08 in gstriker, on demand
+	// - 0x12 vgoalsoc, on transitions
+	// - 0x02 twcup94, every frame
 	map(0x200010, 0x200011).nopw();
 	map(0x200020, 0x200021).nopw();
 	map(0x200040, 0x20005f).ram().share(m_mixerregs);
@@ -904,7 +911,7 @@ ROM_START( vgoalsoc )
 	ROM_LOAD( "c16_u65.u65",  0x000000, 0x040000, CRC(2f7bf23c) SHA1(1a1a06f57bbac59807679e3762cb2f23ab1ad35e) )
 
 	ROM_REGION( 0x20000, "mcu", 0 )
-	ROM_LOAD( "vgoalsoc_hd6473258p10", 0x00000, 0x20000, NO_DUMP )
+	ROM_LOAD( "vgoalsoc_hd6473258p10", 0x00000, 0x20000, NO_DUMP ) // read-protected
 
 	ROM_REGION( 0x20000, "fix_tiles", 0 ) // score
 	ROM_LOAD( "c16_u48.u48",  0x000000, 0x020000, CRC(ca059e7f) SHA1(2fa48b0fec1210575f3a1ecee7d2aec0af3fa9c4) )
@@ -969,7 +976,7 @@ ROM_START( twcup94 )
 	ROM_LOAD( "12.u65", 0x000000, 0x040000, CRC(f316e7fc) SHA1(a2215605518e7293774735371c65abcead99bd88) )
 
 	ROM_REGION( 0x20000, "mcu", 0 )
-	ROM_LOAD( "twcup94_hd6473258p10", 0x00000, 0x20000, NO_DUMP )
+	ROM_LOAD( "twcup94_hd6473258p10", 0x00000, 0x20000, NO_DUMP ) // read-protected
 
 	ROM_REGION( 0x20000, "fix_tiles", 0 )
 	ROM_LOAD( "11.u48", 0x000000, 0x020000, CRC(37d6dcb6) SHA1(679dd8b615497fff23c4638d413b5d4a724d3f2a) )
