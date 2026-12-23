@@ -134,6 +134,16 @@ void gpl_chx_device::cha_data_w(u16 data)
 		m_cha_fifo_writepos &= 0xf;
 
 		m_cha_fifo_entries++;
+
+		// filling the FIFO above its interrupt level withdraws the request.
+		// pixtube serves one channel's interrupt by feeding both FIFOs, a
+		// request left standing for the other channel would run the handler
+		// again and overflow them
+		if ((m_cha_ctrl & 0x8000) && (m_cha_fifo_entries > ((m_cha_fifo_reg & 0x00f0) >> 4)))
+		{
+			m_cha_ctrl &= 0x7fff;
+			m_updateirqs_cb(1);
+		}
 	}
 	else
 	{
@@ -256,6 +266,13 @@ void gpl_chx_device::chb_data_w(u16 data)
 		m_chb_fifo_writepos &= 0xf;
 
 		m_chb_fifo_entries++;
+
+		// as for CHA, filling the FIFO above its level withdraws the request
+		if ((m_chb_ctrl & 0x8000) && (m_chb_fifo_entries > ((m_chb_fifo_reg & 0x00f0) >> 4)))
+		{
+			m_chb_ctrl &= 0x7fff;
+			m_updateirqs_cb(1);
+		}
 	}
 	else
 	{
