@@ -75,6 +75,7 @@ protected:
 
 	void porta_w(u16 data);
 	void portb_w(u16 data);
+	void pixlstar_portb_w(u16 data);
 
 	void spi_reset(u8 data);
 	void spi_access_from_soc(u8 data);
@@ -639,6 +640,27 @@ static INPUT_PORTS_START( pokemech )
 	PORT_CONFSETTING(      0x0000, "Empty" )
 INPUT_PORTS_END
 
+static INPUT_PORTS_START( pixlstar )
+	PORT_INCLUDE( base )
+
+	// closing the sliding front shows a silhouette of the Pixel Star for 20
+	// seconds before the toy switches itself off; opening the front or
+	// pressing a button switches it back on
+	PORT_MODIFY("IN5")
+	PORT_BIT( 0x0200, IP_ACTIVE_LOW, IPT_BUTTON3 ) PORT_NAME("Select")
+	PORT_BIT( 0x0400, IP_ACTIVE_LOW, IPT_BUTTON4 ) PORT_NAME("Back")
+	PORT_BIT( 0x0800, IP_ACTIVE_LOW, IPT_BUTTON2 ) PORT_NAME("Right")
+	PORT_BIT( 0x1000, IP_ACTIVE_LOW, IPT_BUTTON1 ) PORT_NAME("Left")
+	PORT_BIT( 0x2000, IP_ACTIVE_LOW, IPT_BUTTON5 ) PORT_NAME("Close Front") PORT_TOGGLE
+	// IOF14 is read as a sixth key with a short debounce, it doesn't wake the
+	// toy or count as activity; what it is connected to is unknown
+
+	PORT_MODIFY("ADC5") // battery voltage sense, the game waits for a nonzero reading and switches itself off at 9CDFh or below
+	PORT_CONFNAME( 0xffff, 0xe000, "Battery Level" )
+	PORT_CONFSETTING(      0xe000, "Normal" )
+	PORT_CONFSETTING(      0x9000, "Low" )
+INPUT_PORTS_END
+
 static INPUT_PORTS_START( puni )
 	PORT_INCLUDE(base)
 
@@ -896,6 +918,15 @@ void generalplus_gpl951xx_game_state::lcd_i80_data(u16 data)
 	m_lcdc->lcdc_data_w(data);
 }
 
+void generalplus_gpl951xx_game_state::pixlstar_portb_w(u16 data)
+{
+	portb_w(data);
+
+	// IOB1 drives the panel's reset: the game pulses it before setting up the
+	// panel, and holds it low while the toy is switched off
+	m_st7735->reset_w(BIT(data, 1));
+}
+
 void generalplus_gpl951xx_game_state::st7735_i80_cmd(u16 data)
 {
 	m_st7735->lcdc_command_w(data);
@@ -1003,6 +1034,16 @@ void generalplus_gpl951xx_game_state::pixlstar(machine_config &config)
 	m_genspi->set_jedec_manufacturer(0xc2);
 	m_genspi->set_jedec_memtype(0x20);
 	m_genspi->set_jedec_capacity(0x18);
+
+	m_screen->set_visarea(0, 240-1, 0, 240-1);
+	m_screen->set_physical_aspect(1, 1);
+
+	// the 1.3" panel's init sequence (porch, gate, VCOM and power settings
+	// B2h-D0h, 14 byte E0h/E1h tables) is for an ST7789V, which matches the
+	// ST7735 for every command the game relies on; it pushes each frame as a
+	// 240x240 window and turns the TFT controller off in between
+	i80_panel(config);
+	m_maincpu->portb_out().set(FUNC(generalplus_gpl951xx_game_state::pixlstar_portb_w));
 }
 
 void generalplus_gpl951xx_game_state::flufflav(machine_config &config)
@@ -1414,7 +1455,7 @@ CONS(2021, punifrnd, 0,        0, puni, punifrnd, generalplus_gpl951xx_game_stat
 
 CONS(2021, punistar, 0,        0, puni, puni, generalplus_gpl951xx_game_state, empty_init, "Takara Tomy", "Punirunes Punistarz (pink, Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
 
-CONS(2020, pixlstar, 0,        0, pixlstar, base, generalplus_gpl951xx_game_state, empty_init, "Skyrocket Toys", "Pixel Stars Dreamhouse", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
+CONS(2020, pixlstar, 0,        0, pixlstar, pixlstar, generalplus_gpl951xx_game_state, empty_init, "Skyrocket Toys", "Pixel Stars Dreamhouse", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
 
 CONS(2022, kenshino, 0,        0, puni, base, generalplus_gpl951xx_game_state, empty_init, "Takara Tomy", "Kenshi No Michi (Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
 
