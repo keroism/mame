@@ -63,6 +63,9 @@ u32 st7735_lcdc_device::render_to_bitmap(screen_device &screen, bitmap_rgb32 &bi
 
 void st7735_lcdc_device::lcdc_command_w(u8 data)
 {
+	if (!m_resx)
+		return;
+
 	m_command = data;
 	m_commandstep = 0;
 
@@ -162,6 +165,9 @@ u8 st7735_lcdc_device::lcdc_data_r()
 
 void st7735_lcdc_device::lcdc_data_w(u8 data)
 {
+	if (!m_resx)
+		return;
+
 	if (m_command == 0x2b)
 	{
 		switch (m_commandstep)
@@ -370,9 +376,16 @@ void st7735_lcdc_device::lcdc_data_w(u8 data)
 
 }
 
-void st7735_lcdc_device::device_start()
+void st7735_lcdc_device::reset_w(int state)
 {
-	m_displaybuffer = make_unique_clear<u16 []>(BUFFER_SIZE);
+	// the frame memory keeps its contents
+	if (!state)
+		reset_registers();
+	m_resx = state ? 1 : 0;
+}
+
+void st7735_lcdc_device::reset_registers()
+{
 	m_posx = 0;
 	m_posy = 0;
 	m_posminx = 0;
@@ -386,6 +399,13 @@ void st7735_lcdc_device::device_start()
 	m_madctl = 0;
 	m_pixelbyte = 0;
 	m_pixellatch = 0;
+}
+
+void st7735_lcdc_device::device_start()
+{
+	m_displaybuffer = make_unique_clear<u16 []>(BUFFER_SIZE);
+	reset_registers();
+	m_resx = 1;
 
 	save_pointer(NAME(m_displaybuffer), BUFFER_SIZE);
 	save_item(NAME(m_posx));
@@ -399,6 +419,9 @@ void st7735_lcdc_device::device_start()
 	save_item(NAME(m_displayon));
 	save_item(NAME(m_sleep));
 	save_item(NAME(m_madctl));
+	save_item(NAME(m_pixellatch));
+	save_item(NAME(m_pixelbyte));
+	save_item(NAME(m_resx));
 }
 
 void st7735_lcdc_device::device_reset()

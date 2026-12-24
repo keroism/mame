@@ -1444,6 +1444,18 @@ bool spg2xx_audio_device::audio_envelope_tick(const uint32_t channel)
 			LOGMASKED(LOG_ENVELOPES, "Envelope %d at target %04x\n", channel, target);
 			new_edd = target;
 
+			// An envelope that ends at zero stops the channel, like one falling
+			// to zero above. The GeneralPlus sound driver clears every channel's
+			// registers and enables all of them, and pixlstar waits for the
+			// channel status to show its channels idle before changing scenes.
+			if (new_edd == 0)
+			{
+				LOGMASKED(LOG_ENVELOPES, "Envelope %d ended at 0, stopping channel\n", channel);
+				m_audio_ctrl_regs[AUDIO_CHANNEL_STOP] |= (1 << channel);
+				stop_channel(channel);
+				return true;
+			}
+
 			if (get_envelope_repeat_bit(channel))
 			{
 				const uint16_t repeat_count = get_envelope_repeat_count(channel) - 1;
