@@ -1901,13 +1901,13 @@ void generalplus_gpl951xx_device::sample_key_change()
 }
 
 // Writing 500Ah to HALT stops the system clock until a low power event:
-// a timebase flag (the games enable timebases with their interrupts off
-// just to be woken), an enabled RTC interrupt, an external interrupt flag,
-// an armed key change or the power key. Interrupts from the parts the system
-// clock runs, like the video and the timers, don't wake it. The games halt
-// with interrupts off and look at the flags themselves on waking: tamasmrt
-// clears a stale accelerometer interrupt flag in standby, halts, and only
-// reads the accelerometer if the flag was raised while it was halted.
+// an enabled RTC interrupt, an external interrupt flag, an armed key change
+// or the power key. The parts the system clock runs, like the video, the
+// timers and the timebases, don't wake it: pixlstar switches off by halting
+// with timebase B still running, and restarts as soon as it wakes. The games
+// halt with interrupts off and look at the flags themselves on waking:
+// tamasmrt clears a stale accelerometer interrupt flag in standby, halts, and
+// only reads the accelerometer if the flag was raised while it was halted.
 void generalplus_gpl951xx_device::halt_w(u16 data)
 {
 	if (data != 0x500a)
@@ -1925,8 +1925,7 @@ void generalplus_gpl951xx_device::halt_w(u16 data)
 
 bool generalplus_gpl951xx_device::halt_wake_pending()
 {
-	return m_gpl_timebase->timebase_flag<0>() || m_gpl_timebase->timebase_flag<1>() || m_gpl_timebase->timebase_flag<2>() ||
-			m_rtc->irq_pending() ||
+	return m_rtc->irq_pending() ||
 			m_ext_irq ||
 			(key_change_status1() & m_keych_enable1) || (key_change_status2() & m_keych_enable2) ||
 			(!m_pwrkey_in.isunset() && m_pwrkey_in());
