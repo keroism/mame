@@ -545,6 +545,10 @@ void generalplus_gpl951xx_device::device_reset()
 	m_pllchange = 0;
 	m_tft_rgb_ctrl = 0;
 
+	m_adc_timer->adjust(attotime::never);
+	m_madc_ctrl = 0;
+	m_madc_data = 0;
+
 	std::fill(std::begin(m_micadc_regs), std::end(m_micadc_regs), 0);
 	std::fill(std::begin(m_micadc_fifo), std::end(m_micadc_fifo), 0);
 	m_micadc_fifo_head = 0;
