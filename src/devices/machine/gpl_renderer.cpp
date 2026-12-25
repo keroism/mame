@@ -388,7 +388,7 @@ void gpl_renderer_device::draw_linemap(bool read_from_csspace, const rectangle &
 	// TODO, correct for segapet1 etc. but points at the wrong data for jak_s500
 	// (is the data on jak_s500 in the correct place?)
 
-	if ((scanline < cliprect.min_y) || (scanline >= cliprect.max_y))
+	if ((scanline < cliprect.min_y) || (scanline > cliprect.max_y))
 		return;
 
 	//uint32_t xscroll = scrollregs[0];
@@ -401,7 +401,7 @@ void gpl_renderer_device::draw_linemap(bool read_from_csspace, const rectangle &
 	uint16_t palette = 0;
 
 	palette = spc.read_word(palette_map + realline / 2);
-	if (scanline & 1)
+	if (realline & 1)
 		palette >>= 8;
 	else
 		palette &= 0x00ff;
@@ -448,8 +448,8 @@ void gpl_renderer_device::draw_linemap(bool read_from_csspace, const rectangle &
 				}
 				else
 				{
-					const int addr = sourcebase & 0x7ffffff;
-					if (sourcebase < m_csbase)
+					const int addr = sourcebase++ & 0x7ffffff;
+					if (addr < m_csbase)
 					{
 						b = m_cpuspace->read_word(addr & 0x3fffff);
 					}

@@ -60,6 +60,10 @@ public:
 	auto i80_cmd_out() { return m_i80_cmd_out.bind(); }
 	auto i80_data_out() { return m_i80_data_out.bind(); }
 
+	// the PWM outputs of Timers A-D, as the duty cycle: 0 is always low and
+	// ffffh always high
+	template <unsigned Timer> auto pwm_out() { return m_pwm_out[Timer].bind(); }
+
 	auto porta_in() { return m_port_in[0].bind(); }
 	auto portb_in() { return m_port_in[1].bind(); }
 	auto portc_in() { return m_port_in[2].bind(); }
@@ -163,7 +167,11 @@ private:
 	attotime timer_period(int timer, u16 ctrl);
 	template<int Timer> u16 timer_ctrl_r();
 	template<int Timer> void timer_ctrl_w(u16 data);
+	template<int Timer> u16 timer_ccpb_ctrl_r();
 	template<int Timer> void timer_ccpb_ctrl_w(u16 data);
+	template<int Timer> u16 timer_ccpb_r();
+	template<int Timer> void timer_ccpb_w(u16 data);
+	void update_pwm(int timer);
 	template<int Timer> u16 timer_upcount_r();
 
 	u16 i2c_ctrl_r();
@@ -324,6 +332,8 @@ private:
 
 	u16 m_timer_preload[8];
 	u16 m_timer_ctrl[8];
+	u16 m_timer_ccpb_ctrl[6];
+	u16 m_timer_ccpb[4];
 
 	u16 m_spifc_ctrl;
 	u16 m_spifc_ctrl2;
@@ -368,6 +378,8 @@ private:
 
 	u16 m_memmode_wcmd;
 	u16 m_tft_ctrl;
+	u16 m_tft_hsync_setup;
+	u16 m_tft_h_start;
 	bool m_tft_frame_pushed;
 	bool m_tft_single_mode;
 	bitmap_rgb32 m_tft_bitmap;
@@ -429,6 +441,8 @@ private:
 
 	devcb_read16::array<6> m_port_in;
 	devcb_write16::array<6> m_port_out;
+
+	devcb_write16::array<4> m_pwm_out;
 
 	devcb_read16::array<6> m_adc_in;
 	devcb_read16 m_ldov50_in;

@@ -17,6 +17,8 @@
 #include "screen.h"
 #include "speaker.h"
 
+#include <cmath>
+
 #include "bubltea.lh"
 #include "pixtube.lh"
 #include "tamasmrt.lh"
@@ -239,6 +241,29 @@ private:
 	bool m_ball_closed = true; // the toy is put away closed
 };
 
+// The Mocchimaruzu pets light the screen from IOB0, Timer A's PWM output. They
+// have five to ten levels to choose from, dim the light when left alone and turn
+// it off to sleep; segapet3 also sets the picture up behind a dark screen.
+class segapet_state : public generalplus_gpl951xx_game_state
+{
+public:
+	segapet_state(const machine_config &mconfig, device_type type, const char *tag) :
+		generalplus_gpl951xx_game_state(mconfig, type, tag)
+	{
+	}
+
+	void segapet(machine_config &config) ATTR_COLD;
+
+protected:
+	virtual void machine_start() override ATTR_COLD;
+
+private:
+	u32 screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect);
+	void backlight_w(u16 data);
+
+	u16 m_backlight = 0; // brightness, 0 to 100h
+};
+
 u32 generalplus_gpl951xx_game_state::bftetris_screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)
 {
 	return m_lcdc->render_to_bitmap(screen, bitmap, cliprect);
@@ -313,6 +338,37 @@ void generalplus_gpl951xx_game_state::machine_start()
 void generalplus_gpl951xx_game_state::machine_reset()
 {
 	m_maincpu->reset(); // reset CPU so vector gets read etc.
+}
+
+void segapet_state::machine_start()
+{
+	generalplus_gpl951xx_game_state::machine_start();
+
+	save_item(NAME(m_backlight));
+}
+
+void segapet_state::backlight_w(u16 data)
+{
+	// the light is proportional to the duty cycle, the pixel values are not
+	m_backlight = std::lround(std::pow(data / 65535.0, 1.0 / 2.2) * 0x100);
+}
+
+u32 segapet_state::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)
+{
+	const u32 result = m_maincpu->screen_update(screen, bitmap, cliprect);
+	if (m_backlight == 0x100)
+		return result;
+
+	for (int y = cliprect.top(); y <= cliprect.bottom(); y++)
+	{
+		u32 *const line = &bitmap.pix(y);
+		for (int x = cliprect.left(); x <= cliprect.right(); x++)
+		{
+			const rgb_t pix(line[x]);
+			line[x] = rgb_t((pix.r() * m_backlight) >> 8, (pix.g() * m_backlight) >> 8, (pix.b() * m_backlight) >> 8);
+		}
+	}
+	return result;
 }
 
 void pixtube_state::machine_start()
@@ -754,20 +810,57 @@ static INPUT_PORTS_START( punifrnd )
 	PORT_BIT( 0x0080, IP_ACTIVE_HIGH, IPT_JOYSTICK_LEFT )
 INPUT_PORTS_END
 
-static INPUT_PORTS_START( segapet1 )
+// the controls are the soft face of the toy: two cheeks to knead with the nose
+// between them; the games don't start at a battery reading of 85D0h or below
+static INPUT_PORTS_START( segapet_base )
 	PORT_INCLUDE(base)
 
 	PORT_MODIFY("IN1")
-	PORT_BIT( 0x0004, IP_ACTIVE_LOW, IPT_BUTTON1 ) // hold this and 'button 3' on startup for a test mode
-	PORT_BIT( 0x0008, IP_ACTIVE_LOW, IPT_BUTTON2 )
-	PORT_BIT( 0x0010, IP_ACTIVE_LOW, IPT_BUTTON3 )
-	PORT_BIT( 0x0020, IP_ACTIVE_LOW, IPT_BUTTON4 )
+	PORT_BIT( 0x0008, IP_ACTIVE_LOW, IPT_BUTTON2 ) PORT_NAME("Nose (OK)")
 
-	PORT_MODIFY("ADC5")
-	PORT_BIT( 0xffff, IP_ACTIVE_LOW, IPT_UNKNOWN )
+	PORT_MODIFY("ADC5") // battery voltage sense
+	PORT_CONFNAME( 0xffff, 0xa000, "Battery Level" )
+	PORT_CONFSETTING(      0xa000, "Normal" )
+	PORT_CONFSETTING(      0x8000, "Empty" )
 INPUT_PORTS_END
 
+// each cheek has two contacts, which only the key test tells apart; hold both
+// inner ones at power on for the test mode
+static INPUT_PORTS_START( segapet1 )
+	PORT_INCLUDE(segapet_base)
+
+	PORT_MODIFY("IN1")
+	PORT_BIT( 0x0002, IP_ACTIVE_LOW, IPT_BUTTON4 ) PORT_NAME("Left Cheek, Outer (Back)")
+	PORT_BIT( 0x0004, IP_ACTIVE_LOW, IPT_BUTTON1 ) PORT_NAME("Left Cheek, Inner (Back)")
+	PORT_BIT( 0x0010, IP_ACTIVE_LOW, IPT_BUTTON3 ) PORT_NAME("Right Cheek, Inner (Next)")
+	PORT_BIT( 0x0020, IP_ACTIVE_LOW, IPT_BUTTON5 ) PORT_NAME("Right Cheek, Outer (Next)")
+INPUT_PORTS_END
+
+// the cat has paws to press as well; hold the cheeks and the nose at power on
+// for the test mode
 static INPUT_PORTS_START( segapet2 )
+	PORT_INCLUDE(segapet_base)
+
+	PORT_MODIFY("IN1")
+	PORT_BIT( 0x0002, IP_ACTIVE_LOW, IPT_BUTTON4 ) PORT_NAME("Left Paw (Cancel)")
+	PORT_BIT( 0x0004, IP_ACTIVE_LOW, IPT_BUTTON1 ) PORT_NAME("Left Cheek (Previous)")
+	PORT_BIT( 0x0010, IP_ACTIVE_LOW, IPT_BUTTON3 ) PORT_NAME("Right Cheek (Next)")
+	PORT_BIT( 0x0020, IP_ACTIVE_LOW, IPT_BUTTON5 ) PORT_NAME("Right Paw (Cancel)")
+INPUT_PORTS_END
+
+// the ears fold shut, which makes the pet go stiff; hold both cheeks at power
+// on for the test mode
+static INPUT_PORTS_START( segapet3 )
+	PORT_INCLUDE(segapet_base)
+
+	PORT_MODIFY("IN1")
+	PORT_BIT( 0x0002, IP_ACTIVE_LOW, IPT_BUTTON1 ) PORT_NAME("Left Cheek (Back)")
+	PORT_BIT( 0x0004, IP_ACTIVE_LOW, IPT_BUTTON4 ) PORT_NAME("Left Ear")
+	PORT_BIT( 0x0010, IP_ACTIVE_LOW, IPT_BUTTON3 ) PORT_NAME("Right Cheek (Next)")
+	PORT_BIT( 0x0020, IP_ACTIVE_LOW, IPT_BUTTON5 ) PORT_NAME("Right Ear")
+INPUT_PORTS_END
+
+static INPUT_PORTS_START( smkfrnd )
 	PORT_INCLUDE(base)
 
 	PORT_MODIFY("IN1")
@@ -1070,6 +1163,13 @@ void generalplus_gpl951xx_game_state::puni(machine_config &config)
 	dsgnpal(config);
 	m_screen->set_visarea(0, 128-1, 0, 128-1);
 	m_screen->set_physical_aspect(1, 1);
+}
+
+void segapet_state::segapet(machine_config &config)
+{
+	puni(config);
+	m_maincpu->pwm_out<0>().set(FUNC(segapet_state::backlight_w));
+	m_screen->set_screen_update(FUNC(segapet_state::screen_update));
 }
 
 void tamasmrt_state::tamasmrt(machine_config &config)
@@ -1496,20 +1596,20 @@ CONS( 2021, smkgacha,  0,        0, puni, bubltea, generalplus_gpl951xx_game_sta
 CONS( 201?, dsgnpal, 0, 0, dsgnpal, dsgnpal, generalplus_gpl951xx_game_state, empty_init,  "Tomy", "Kiratto Pri-Chan Design Palette (Japan)", MACHINE_NO_SOUND | MACHINE_NOT_WORKING | ROT270 )
 
 // these have different version numbers (coming from the user/config area?) correlating to the colour of the device, even if the code the same
-CONS( 2018, segapet1,  0,        0, puni, segapet1, generalplus_gpl951xx_game_state, empty_init, "Sega Toys", "Mocchiri Pet Mocchimaruzu (180615B P)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
-CONS( 2018, segapet1a, segapet1, 0, puni, segapet1, generalplus_gpl951xx_game_state, empty_init, "Sega Toys", "Mocchiri Pet Mocchimaruzu (180615B Y)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
+CONS( 2018, segapet1,  0,        0, segapet, segapet1, segapet_state, empty_init, "Sega Toys", "Mocchiri Pet Mocchimaruzu (180615B P)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
+CONS( 2018, segapet1a, segapet1, 0, segapet, segapet1, segapet_state, empty_init, "Sega Toys", "Mocchiri Pet Mocchimaruzu (180615B Y)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
 
 // DX version of the first game, 2020 on box, updated fabric cover, still has 2018 on case, newer code revision
-CONS( 2020, segaptdx,  0,        0, puni, segapet1, generalplus_gpl951xx_game_state, empty_init, "Sega Toys", "Mocchiri Pet Mocchimaruzu DX (190313A P)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
+CONS( 2020, segaptdx,  0,        0, segapet, segapet1, segapet_state, empty_init, "Sega Toys", "Mocchiri Pet Mocchimaruzu DX (190313A P)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
 
 // also もっちりペット もっちまるず
-CONS( 2019, segapet2,  0,        0, puni, segapet2, generalplus_gpl951xx_game_state, empty_init, "Sega Toys", "Mocchiri Pet Mocchimaruzu (2019 version, purple)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
-CONS( 2019, segapet2a, segapet2, 0, puni, segapet2, generalplus_gpl951xx_game_state, empty_init, "Sega Toys", "Mocchiri Pet Mocchimaruzu (2019 version, orange)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
+CONS( 2019, segapet2,  0,        0, segapet, segapet2, segapet_state, empty_init, "Sega Toys", "Mocchiri Pet Mocchimaruzu (2019 version, purple)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
+CONS( 2019, segapet2a, segapet2, 0, segapet, segapet2, segapet_state, empty_init, "Sega Toys", "Mocchiri Pet Mocchimaruzu (2019 version, orange)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
 
-// these ones have motors in the ears and a more fluffy cover
+// these ones have ears that fold shut as extra controls, and a more fluffy cover
 // もっちふわペット もっちまるず
-CONS( 2020, segapet3,  0,        0, puni, base, generalplus_gpl951xx_game_state, empty_init, "Sega Toys", "Mocchifuwa Pet Mocchimaruzu (set 1)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
-CONS( 2020, segapet3a, segapet3, 0, puni, base, generalplus_gpl951xx_game_state, empty_init, "Sega Toys", "Mocchifuwa Pet Mocchimaruzu (set 2)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
+CONS( 2020, segapet3,  0,        0, segapet, segapet3, segapet_state, empty_init, "Sega Toys", "Mocchifuwa Pet Mocchimaruzu (set 1)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
+CONS( 2020, segapet3a, segapet3, 0, segapet, segapet3, segapet_state, empty_init, "Sega Toys", "Mocchifuwa Pet Mocchimaruzu (set 2)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND)
 
 
 // まぜまぜミックス！ぷにタピちゃん
@@ -1519,8 +1619,8 @@ CONS( 201?, bubltea,   0,        0, bubltea, bubltea, generalplus_gpl951xx_game_
 // BL-519-V1.2 20220822 on PCB
 CONS( 2022, pink218,      0,       0,      pink218,   bfspyhnt, generalplus_gpl951xx_game_state, init_pink218, "<unknown>", "218-in-1 Handheld Game (pink)", MACHINE_NOT_WORKING | MACHINE_NO_SOUND )
 
-CONS( 2022, smkfrnd,      0,       0,      puni,   segapet2, generalplus_gpl951xx_game_state, empty_init, "Tomy", "Sumikko Gurashi: Sumikko Friend", MACHINE_NOT_WORKING | MACHINE_NO_SOUND )
+CONS( 2022, smkfrnd,      0,       0,      puni,   smkfrnd,  generalplus_gpl951xx_game_state, empty_init, "Tomy", "Sumikko Gurashi: Sumikko Friend", MACHINE_NOT_WORKING | MACHINE_NO_SOUND )
 
-CONS( 2022, chiikawa,     0,       0,      puni,   segapet2, generalplus_gpl951xx_game_state, empty_init, "Bandai", "Chiikawa to Issho (Japan)", MACHINE_NOT_WORKING | MACHINE_NO_SOUND )
+CONS( 2022, chiikawa,     0,       0,      puni,   smkfrnd,  generalplus_gpl951xx_game_state, empty_init, "Bandai", "Chiikawa to Issho (Japan)", MACHINE_NOT_WORKING | MACHINE_NO_SOUND )
 
 CONS( 2026, pixtube,      0,       0,      pixtube, pixtube, pixtube_state,                   empty_init, "Takara Tomy", "PixTube (clear purple, Japan)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND )

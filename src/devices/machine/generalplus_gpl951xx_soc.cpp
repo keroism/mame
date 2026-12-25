@@ -15,6 +15,9 @@
 #include "emu.h"
 #include "generalplus_gpl951xx_soc.h"
 
+#include <algorithm>
+#include <iterator>
+
 #define LOG_SPIFC     (1U << 1)
 #define LOG_TFT       (1U << 2)
 #define LOG_OTHER     (1U << 3)
@@ -417,6 +420,8 @@ void generalplus_gpl951xx_device::device_start()
 	save_item(NAME(m_byteswap));
 	save_item(NAME(m_timer_ctrl));
 	save_item(NAME(m_timer_preload));
+	save_item(NAME(m_timer_ccpb_ctrl));
+	save_item(NAME(m_timer_ccpb));
 	save_item(NAME(m_spifc_ctrl));
 	save_item(NAME(m_spifc_ctrl2));
 	save_item(NAME(m_spifc_addr));
@@ -429,6 +434,8 @@ void generalplus_gpl951xx_device::device_start()
 	save_item(NAME(m_spi_bank));
 	save_item(NAME(m_memmode_wcmd));
 	save_item(NAME(m_tft_ctrl));
+	save_item(NAME(m_tft_hsync_setup));
+	save_item(NAME(m_tft_h_start));
 	save_item(NAME(m_tft_frame_pushed));
 	save_item(NAME(m_tft_single_mode));
 	save_item(NAME(m_spifc_rx_fifo));
@@ -506,6 +513,10 @@ void generalplus_gpl951xx_device::device_reset()
 		m_timer_ctrl[i] = 0;
 		m_timer_preload[i] = 0;
 	}
+	std::fill(std::begin(m_timer_ccpb_ctrl), std::end(m_timer_ccpb_ctrl), 0);
+	std::fill(std::begin(m_timer_ccpb), std::end(m_timer_ccpb), 0);
+	for (int i = 0; i < 4; i++)
+		update_pwm(i);
 
 	m_spifc_ctrl = 0;
 	m_spifc_ctrl2 = 0;
@@ -524,6 +535,8 @@ void generalplus_gpl951xx_device::device_reset()
 	m_dac1->write(0);
 	m_memmode_wcmd = 0;
 	m_tft_ctrl = 0;
+	m_tft_hsync_setup = 0;
+	m_tft_h_start = 0;
 	m_tft_frame_pushed = false;
 	m_tft_single_mode = false;
 	m_keych_enable1 = 0;
@@ -689,6 +702,7 @@ void generalplus_gpl951xx_device::timer_ctrl_w(u16 data)
 	}
 
 	m_timer_ctrl[Timer] = (m_timer_ctrl[Timer] & 0x8000) | (data & 0x7fff);
+	update_pwm(Timer);
 	update_interrupts(1);
 }
 
@@ -755,6 +769,7 @@ void generalplus_gpl951xx_device::timer_preload_w(u16 data)
 		else
 			m_timer[Timer]->adjust(attotime::never);
 	}
+	update_pwm(Timer);
 }
 
 
@@ -782,9 +797,51 @@ void generalplus_gpl951xx_device::timer_preload_w(u16 data)
 //  0  PWMxSEL[0]
 
 template<int Timer>
+u16 generalplus_gpl951xx_device::timer_ccpb_ctrl_r()
+{
+	return m_timer_ccpb_ctrl[Timer];
+}
+
+template<int Timer>
 void generalplus_gpl951xx_device::timer_ccpb_ctrl_w(u16 data)
 {
 	logerror("%s: timer%c_ccpb_ctrl_w %04x\n", machine().describe_context(), 'a'+Timer, data);
+	m_timer_ccpb_ctrl[Timer] = data;
+	update_pwm(Timer);
+}
+
+template<int Timer>
+u16 generalplus_gpl951xx_device::timer_ccpb_r()
+{
+	return m_timer_ccpb[Timer];
+}
+
+template<int Timer>
+void generalplus_gpl951xx_device::timer_ccpb_w(u16 data)
+{
+	logerror("%s: timer%c_ccpb_w %04x\n", machine().describe_context(), 'a'+Timer, data);
+	m_timer_ccpb[Timer] = data;
+	update_pwm(Timer);
+}
+
+// In PWM mode the CCPB pin is high from the preload up to the compare value
+// and low for the rest of the count. segapet2 has ten evenly spaced backlight
+// levels like that: with a preload of 4480h, a compare value of 447Fh is off
+// and FFFFh is full on. BAM mode is taken for PWM, and Timers E and F, which
+// share their compare registers, are left out.
+void generalplus_gpl951xx_device::update_pwm(int timer)
+{
+	if (timer >= 4)
+		return;
+
+	u32 duty = 0;
+	if (BIT(m_timer_ctrl[timer], 13) && BIT(m_timer_ccpb_ctrl[timer], 14, 2) == 3)
+	{
+		const u32 counts = 0x10000 - m_timer_preload[timer];
+		const u32 high = std::max<s32>(m_timer_ccpb[timer] + 1 - m_timer_preload[timer], 0);
+		duty = u64(high) * 0xffff / counts;
+	}
+	m_pwm_out[timer](duty);
 }
 
 // The count runs up from the preload at the source A rate and goes back to
@@ -992,9 +1049,12 @@ u8 generalplus_gpl951xx_device::i2c_receive_byte(bool ack)
 
 u16 generalplus_gpl951xx_device::tft_status_r()
 {
-	u16 ret = 0x0000;
 	LOGMASKED(LOG_TFT, "%s: tft_status_r\n", machine().describe_context());
-	return ret;
+
+	// GeneralPlus' I80 driver waits for the memory mode state to be idle (0)
+	// before each access; 4 is a write strobe
+	const bool sending = m_tft_single_mode && !m_tft_timer->remaining().is_never();
+	return sending ? 0x0040 : 0x0000;
 }
 
 // 15  VSU
@@ -1084,13 +1144,18 @@ void generalplus_gpl951xx_device::tft_ctrl_w(u16 data)
 void generalplus_gpl951xx_device::tft_transfer_single()
 {
 	const rectangle visarea = m_screen->visible_area();
-	const u32 bytes = visarea.width() * visarea.height() * 2;
+	const u32 writes = visarea.width() * visarea.height() * (BIT(m_tft_ctrl, 13) ? 2 : 1);
 
 	tft_transfer_frame();
 	m_tft_single_mode = true;
 
-	// the I80 write cycle takes a few system clocks per byte
-	m_tft_timer->adjust(attotime::from_ticks(bytes * 4, clock() * 2));
+	// The TFT clock is SYSCLK divided by CLK_SEL + 1, and each write strobe is
+	// low for HSync_Setup + 1 of its clocks, then high for H_Start + 1.
+	// segapet2 paces its main loop by these transfers: 50 system clocks per
+	// byte, or 59 frames per second.
+	const u32 cycle = (m_tft_hsync_setup + 1) + (m_tft_h_start + 1);
+	const u32 divider = BIT(m_tft_ctrl, 1, 3) + 1;
+	m_tft_timer->adjust(attotime::from_ticks(writes * cycle * divider, clock() * 2));
 }
 
 TIMER_DEVICE_CALLBACK_MEMBER(generalplus_gpl951xx_device::tft_transfer_cb)
@@ -1228,11 +1293,13 @@ void generalplus_gpl951xx_device::tft_h_width_w(u16 data)
 void generalplus_gpl951xx_device::tft_hsync_setup_w(u16 data)
 {
 	LOGMASKED(LOG_TFT, "%s: tft_hsync_setup_w %04x\n", machine().describe_context(), data);
+	m_tft_hsync_setup = data & 0x01ff;
 }
 
 void generalplus_gpl951xx_device::tft_h_start_w(u16 data)
 {
 	LOGMASKED(LOG_TFT, "%s: tft_h_start_w %04x\n", machine().describe_context(), data);
+	m_tft_h_start = data & 0x1fff;
 }
 
 void generalplus_gpl951xx_device::tft_h_end_w(u16 data)
@@ -2610,37 +2677,37 @@ void generalplus_gpl951xx_device::gpspi_direct_internal_map(address_map &map)
 
 	// Timer A
 	map(0x007a00, 0x007a00).rw(FUNC(generalplus_gpl951xx_device::timer_ctrl_r<0>), FUNC(generalplus_gpl951xx_device::timer_ctrl_w<0>)); // 7a00 - TimerA_Ctrl
-	map(0x007a01, 0x007a01).w(FUNC(generalplus_gpl951xx_device::timer_ccpb_ctrl_w<0>)); // 7a01 - TimerA_CCPB_Ctrl
+	map(0x007a01, 0x007a01).rw(FUNC(generalplus_gpl951xx_device::timer_ccpb_ctrl_r<0>), FUNC(generalplus_gpl951xx_device::timer_ccpb_ctrl_w<0>)); // 7a01 - TimerA_CCPB_Ctrl
 	map(0x007a02, 0x007a02).rw(FUNC(generalplus_gpl951xx_device::timer_preload_r<0>), FUNC(generalplus_gpl951xx_device::timer_preload_w<0>)); // 7a02 - TimerA_Preload
-	// 7a03 - TimerA_CCPB_Reg
+	map(0x007a03, 0x007a03).rw(FUNC(generalplus_gpl951xx_device::timer_ccpb_r<0>), FUNC(generalplus_gpl951xx_device::timer_ccpb_w<0>)); // 7a03 - TimerA_CCPB_Reg
 	map(0x007a04, 0x007a04).r(FUNC(generalplus_gpl951xx_device::timer_upcount_r<0>)); // 7a04 - TimerA_UpCount
 
 	// Timer B
 	map(0x007a08, 0x007a08).rw(FUNC(generalplus_gpl951xx_device::timer_ctrl_r<1>), FUNC(generalplus_gpl951xx_device::timer_ctrl_w<1>)); // 7a08 - TimerB_Ctrl
-	map(0x007a09, 0x007a09).w(FUNC(generalplus_gpl951xx_device::timer_ccpb_ctrl_w<1>)); // 7a09 - TimerB_CCPB_Ctrl
+	map(0x007a09, 0x007a09).rw(FUNC(generalplus_gpl951xx_device::timer_ccpb_ctrl_r<1>), FUNC(generalplus_gpl951xx_device::timer_ccpb_ctrl_w<1>)); // 7a09 - TimerB_CCPB_Ctrl
 	map(0x007a0a, 0x007a0a).rw(FUNC(generalplus_gpl951xx_device::timer_preload_r<1>), FUNC(generalplus_gpl951xx_device::timer_preload_w<1>)); // 7a0a - TimerB_Preload
-	// 7a0b - TimerB_CCPB_Reg
+	map(0x007a0b, 0x007a0b).rw(FUNC(generalplus_gpl951xx_device::timer_ccpb_r<1>), FUNC(generalplus_gpl951xx_device::timer_ccpb_w<1>)); // 7a0b - TimerB_CCPB_Reg
 	map(0x007a0c, 0x007a0c).r(FUNC(generalplus_gpl951xx_device::timer_upcount_r<1>)); // 7a0c - TimerB_UpCount
 
 	// Timer C
 	map(0x007a10, 0x007a10).rw(FUNC(generalplus_gpl951xx_device::timer_ctrl_r<2>), FUNC(generalplus_gpl951xx_device::timer_ctrl_w<2>)); // 7a10 - TimerC_Ctrl
-	map(0x007a11, 0x007a11).w(FUNC(generalplus_gpl951xx_device::timer_ccpb_ctrl_w<2>)); // 7a11 - TimerC_CCPB_Ctrl
+	map(0x007a11, 0x007a11).rw(FUNC(generalplus_gpl951xx_device::timer_ccpb_ctrl_r<2>), FUNC(generalplus_gpl951xx_device::timer_ccpb_ctrl_w<2>)); // 7a11 - TimerC_CCPB_Ctrl
 	map(0x007a12, 0x007a12).rw(FUNC(generalplus_gpl951xx_device::timer_preload_r<2>), FUNC(generalplus_gpl951xx_device::timer_preload_w<2>)); // 7a12 - TimerC_Preload
-	// 7a13 - TimerC_CCPB_Reg
+	map(0x007a13, 0x007a13).rw(FUNC(generalplus_gpl951xx_device::timer_ccpb_r<2>), FUNC(generalplus_gpl951xx_device::timer_ccpb_w<2>)); // 7a13 - TimerC_CCPB_Reg
 	map(0x007a14, 0x007a14).r(FUNC(generalplus_gpl951xx_device::timer_upcount_r<2>)); // 7a14 - TimerC_UpCount
 
 	// Timer D
 	map(0x007a18, 0x007a18).rw(FUNC(generalplus_gpl951xx_device::timer_ctrl_r<3>), FUNC(generalplus_gpl951xx_device::timer_ctrl_w<3>)); // 7a18 - TimerD_Ctrl
-	map(0x007a19, 0x007a19).w(FUNC(generalplus_gpl951xx_device::timer_ccpb_ctrl_w<3>)); // 7a19 - TimerD_CCPB_Ctrl
+	map(0x007a19, 0x007a19).rw(FUNC(generalplus_gpl951xx_device::timer_ccpb_ctrl_r<3>), FUNC(generalplus_gpl951xx_device::timer_ccpb_ctrl_w<3>)); // 7a19 - TimerD_CCPB_Ctrl
 	map(0x007a1a, 0x007a1a).rw(FUNC(generalplus_gpl951xx_device::timer_preload_r<3>), FUNC(generalplus_gpl951xx_device::timer_preload_w<3>)); // 7a1a - TimerD_Preload
-	// 7a1b - TimerD_CCPB_Reg
+	map(0x007a1b, 0x007a1b).rw(FUNC(generalplus_gpl951xx_device::timer_ccpb_r<3>), FUNC(generalplus_gpl951xx_device::timer_ccpb_w<3>)); // 7a1b - TimerD_CCPB_Reg
 	map(0x007a1c, 0x007a1c).r(FUNC(generalplus_gpl951xx_device::timer_upcount_r<3>)); // 7a1c - TimerD_UpCount
 
 	// Timers E & F
 	map(0x007a20, 0x007a20).rw(FUNC(generalplus_gpl951xx_device::timer_ctrl_r<4>), FUNC(generalplus_gpl951xx_device::timer_ctrl_w<4>)); // 7a20 - TimerE_Ctrl
 	map(0x007a21, 0x007a21).rw(FUNC(generalplus_gpl951xx_device::timer_ctrl_r<5>), FUNC(generalplus_gpl951xx_device::timer_ctrl_w<5>)); // 7a21 - TimerF_Ctrl
-	map(0x007a22, 0x007a22).w(FUNC(generalplus_gpl951xx_device::timer_ccpb_ctrl_w<4>)); // 7a22 - TimerE_CCPB_Ctrl
-	map(0x007a23, 0x007a23).w(FUNC(generalplus_gpl951xx_device::timer_ccpb_ctrl_w<5>)); // 7a23 - TimerF_CCPB_Ctrl
+	map(0x007a22, 0x007a22).rw(FUNC(generalplus_gpl951xx_device::timer_ccpb_ctrl_r<4>), FUNC(generalplus_gpl951xx_device::timer_ccpb_ctrl_w<4>)); // 7a22 - TimerE_CCPB_Ctrl
+	map(0x007a23, 0x007a23).rw(FUNC(generalplus_gpl951xx_device::timer_ccpb_ctrl_r<5>), FUNC(generalplus_gpl951xx_device::timer_ccpb_ctrl_w<5>)); // 7a23 - TimerF_CCPB_Ctrl
 	map(0x007a24, 0x007a24).rw(FUNC(generalplus_gpl951xx_device::timer_preload_r<4>), FUNC(generalplus_gpl951xx_device::timer_preload_w<4>)); // 7a24 - TimerE_Preload
 	map(0x007a25, 0x007a25).rw(FUNC(generalplus_gpl951xx_device::timer_preload_r<5>), FUNC(generalplus_gpl951xx_device::timer_preload_w<5>)); // 7a25 - TimerF_Preload
 	// 7a26 - TimerEF_CCPB4_Reg (differs between GPL951xx models)
@@ -2974,6 +3041,7 @@ generalplus_gpl951xx_device::generalplus_gpl951xx_device(const machine_config &m
 	m_i80_data_out(*this),
 	m_port_in(*this, 0),
 	m_port_out(*this),
+	m_pwm_out(*this),
 	m_adc_in(*this, 0),
 	m_ldov50_in(*this, 0x5555),
 	m_cts_in(*this, 0),
