@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include <memory>
+
 class generic_spi_flash_device : public device_t,
 							  public device_nvram_interface
 {
@@ -40,6 +42,12 @@ public:
 	void set_jedec_memtype(u8 byte) { m_idbytes[1] = byte; }
 	void set_jedec_capacity(u8 byte) { m_idbytes[2] = byte; }
 
+	// what 90h returns after the manufacturer
+	void set_device_id(u8 byte) { m_device_id = byte; }
+
+	// extra registers of 256 bytes each that programs can lock for good, at
+	// 001000h, 002000h and so on in an address space of their own
+	void set_security_registers(unsigned count) { m_security_count = count; }
 
 protected:
 	// device-level overrides
@@ -80,6 +88,12 @@ private:
 		COMMAND_31_UNKNOWN = 0x31,
 
 		COMMAND_35_RDSR2 = 0x35,
+
+		COMMAND_42_PROGRAM_SECURITY = 0x42,
+		COMMAND_44_ERASE_SECURITY = 0x44,
+		COMMAND_48_READ_SECURITY = 0x48,
+		COMMAND_4B_RDUID = 0x4b,
+
 		COMMAND_50_VSR_WREN = 0x50,
 
 		COMMAND_60_CE = 0x60,
@@ -104,6 +118,7 @@ private:
 		COMMAND_EB_4READ = 0xeb,
 
 		COMMAND_EC_4READ4B = 0xec,
+		COMMAND_F5_RSTQIO = 0xf5,
 		COMMAND_FF_CRMR = 0xff,
 	};
 
@@ -120,6 +135,11 @@ private:
 	void process_status2_read_command(u8 data);
 	void process_status_rdid_command(u8 data);
 	void process_config_read_command(u8 data);
+	void process_security_program_command(u8 data);
+	void process_security_erase_command(u8 data);
+	void process_security_read_command(u8 data);
+	void process_unique_id_command(u8 data);
+	u8 *security_byte(u32 address) const;
 	u8 config_register() const;
 	u8 next_bitbang_byte() const;
 
@@ -145,6 +165,10 @@ private:
 	u8 m_multibyte_status_read;
 	u8 m_multibyte_status_write;
 	u8 m_idbytes[3];
+	u8 m_device_id;
+	unsigned m_security_count;
+
+	std::unique_ptr<u8 []> m_security;
 };
 
 DECLARE_DEVICE_TYPE(GENERIC_SPI_FLASH, generic_spi_flash_device)

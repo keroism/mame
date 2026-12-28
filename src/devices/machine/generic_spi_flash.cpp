@@ -15,6 +15,12 @@
 
 #include "logmacro.h"
 
+namespace {
+
+constexpr u32 SECURITY_REGISTER_SIZE = 0x100;
+
+} // anonymous namespace
+
 DEFINE_DEVICE_TYPE(GENERIC_SPI_FLASH, generic_spi_flash_device, "generic_spi_flash", "Generic Byte HLE SPI Flash handling")
 
 generic_spi_flash_device::generic_spi_flash_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock)
@@ -22,6 +28,8 @@ generic_spi_flash_device::generic_spi_flash_device(const machine_config &mconfig
 	, device_nvram_interface(mconfig, *this)
 	, m_multibyte_status_read(1)
 	, m_multibyte_status_write(1)
+	, m_device_id(0xff)
+	, m_security_count(0)
 {
 	m_idbytes[0] = 0xfe;
 	m_idbytes[1] = 0xfe;
@@ -45,6 +53,13 @@ void generic_spi_flash_device::device_start()
 	save_item(NAME(m_bitbang_input));
 	save_item(NAME(m_bitbang_output));
 	save_item(NAME(m_bitbang_bits));
+
+	if (m_security_count)
+	{
+		m_security = std::make_unique<u8 []>(m_security_count * SECURITY_REGISTER_SIZE);
+		std::fill_n(m_security.get(), m_security_count * SECURITY_REGISTER_SIZE, 0xff);
+		save_pointer(NAME(m_security), m_security_count * SECURITY_REGISTER_SIZE);
+	}
 
 	m_spi_statusreg = 0;
 	m_spi_configreg = 0;
@@ -166,6 +181,26 @@ void generic_spi_flash_device::get_command(u8 data)
 		LOGMASKED(LOG_SPI, "Set SPI to COMMAND_35_RDSR2\n");
 		m_spi_state = COMMAND_35_RDSR2;
 	}
+	else if (data == COMMAND_42_PROGRAM_SECURITY)
+	{
+		LOGMASKED(LOG_SPI, "Set SPI to Program Security Registers\n");
+		m_spi_state = COMMAND_42_PROGRAM_SECURITY;
+	}
+	else if (data == COMMAND_44_ERASE_SECURITY)
+	{
+		LOGMASKED(LOG_SPI, "Set SPI to Erase Security Registers\n");
+		m_spi_state = COMMAND_44_ERASE_SECURITY;
+	}
+	else if (data == COMMAND_48_READ_SECURITY)
+	{
+		LOGMASKED(LOG_SPI, "Set SPI to Read Security Registers\n");
+		m_spi_state = COMMAND_48_READ_SECURITY;
+	}
+	else if (data == COMMAND_4B_RDUID)
+	{
+		LOGMASKED(LOG_SPI, "Set SPI to RDUID (Read Unique ID)\n");
+		m_spi_state = COMMAND_4B_RDUID;
+	}
 	else if (data == COMMAND_50_VSR_WREN)
 	{
 		// TODO: Model the volatile status-register write-enable latch when
@@ -220,6 +255,12 @@ void generic_spi_flash_device::get_command(u8 data)
 		m_spi_state = COMMAND_EB_4READ;
 		m_cmd_addr_length = 4;
 	}
+	else if (data == COMMAND_F5_RSTQIO)
+	{
+		// commands are taken a byte at a time, so the bus width doesn't matter
+		LOGMASKED(LOG_SPI, "Set SPI to RSTQIO (leave QPI mode)\n");
+		m_spi_state = READY_FOR_COMMAND;
+	}
 	else if (data == COMMAND_FF_CRMR)
 	{
 		LOGMASKED(LOG_SPI, "Set SPI to CRMR (Continuous Read Mode Reset)\n");
@@ -272,6 +313,19 @@ u8 generic_spi_flash_device::next_bitbang_byte() const
 
 	case COMMAND_35_RDSR2:
 		return m_spi_configreg;
+
+	case COMMAND_48_READ_SECURITY:
+		if (m_spi_state_step >= m_cmd_addr_length + 1)
+		{
+			u8 const *const byte = security_byte(m_spi_addr);
+			return byte ? *byte : 0xff;
+		}
+		break;
+
+	case COMMAND_90_REMS:
+		if (m_spi_state_step >= 3)
+			return BIT(m_spi_state_step, 0) ? m_idbytes[0] : m_device_id;
+		break;
 
 	case COMMAND_9F_RDID:
 		if (m_spi_state_step < std::size(m_idbytes))
@@ -527,11 +581,13 @@ void generic_spi_flash_device::process_status_rems_command(u8 data)
 
 	case 0x03:
 		LOGMASKED(LOG_SPI, "REMS step 4\n");
+		m_spi_latch = m_idbytes[0];
 		m_spi_state_step++;
 		break;
 
 	case 0x04:
 		LOGMASKED(LOG_SPI, "REMS step 5\n");
+		m_spi_latch = m_device_id;
 		m_spi_state = READY_FOR_COMMAND;
 		break;
 	}
@@ -556,6 +612,75 @@ void generic_spi_flash_device::process_status_rdid_command(u8 data)
 		//m_spi_state = READY_FOR_COMMAND; // loops on reading the ID?
 		break;
 	}
+}
+
+// Bits 12 and up of the address select the register, and reads and writes wrap
+// around within it.
+u8 *generic_spi_flash_device::security_byte(u32 address) const
+{
+	u32 const which = address >> 12;
+	if (!which || (which > m_security_count))
+		return nullptr;
+
+	return &m_security[((which - 1) * SECURITY_REGISTER_SIZE) + (address & (SECURITY_REGISTER_SIZE - 1))];
+}
+
+void generic_spi_flash_device::process_security_program_command(u8 data)
+{
+	if (collect_address(data))
+		return;
+
+	u8 *const byte = security_byte(m_spi_addr);
+	if ((m_spi_statusreg & 0x02) && byte)
+	{
+		LOGMASKED(LOG_SPI, "Program security register byte %02x at %06x\n", data, m_spi_addr);
+		*byte &= data;
+	}
+	m_spi_addr = (m_spi_addr & ~(SECURITY_REGISTER_SIZE - 1)) | ((m_spi_addr + 1) & (SECURITY_REGISTER_SIZE - 1));
+}
+
+// as with the sector erase, done as soon as the address is in
+void generic_spi_flash_device::process_security_erase_command(u8 data)
+{
+	if (collect_address(data) && (m_spi_state_step == m_cmd_addr_length))
+	{
+		LOGMASKED(LOG_SPI, "Erase security register at %06x\n", m_spi_addr);
+		u8 *const start = security_byte(m_spi_addr & ~(SECURITY_REGISTER_SIZE - 1));
+		if ((m_spi_statusreg & 0x02) && start)
+			std::fill_n(start, SECURITY_REGISTER_SIZE, 0xff);
+		m_spi_statusreg &= ~0x02;
+	}
+}
+
+void generic_spi_flash_device::process_security_read_command(u8 data)
+{
+	if (collect_address(data))
+		return;
+
+	if (m_spi_state_step < m_cmd_addr_length + 1)
+	{
+		/* dummy */  m_spi_state_step++;
+		return;
+	}
+
+	u8 const *const byte = security_byte(m_spi_addr);
+	m_spi_latch = byte ? *byte : 0xff;
+	m_spi_addr = (m_spi_addr & ~(SECURITY_REGISTER_SIZE - 1)) | ((m_spi_addr + 1) & (SECURITY_REGISTER_SIZE - 1));
+}
+
+// four dummy bytes, then a 64-bit number that is different for every part; the
+// dumps don't have it, so this returns one that is as good as any
+void generic_spi_flash_device::process_unique_id_command(u8 data)
+{
+	if (m_spi_state_step < 4)
+	{
+		/* dummy */  m_spi_state_step++;
+		return;
+	}
+
+	m_spi_latch = m_spi_state_step - 4;
+	if (m_spi_state_step < 11)
+		m_spi_state_step++;
 }
 
 void generic_spi_flash_device::write(u8 data)
@@ -605,6 +730,22 @@ void generic_spi_flash_device::write(u8 data)
 		process_status2_read_command(data);
 		break;
 
+	case COMMAND_42_PROGRAM_SECURITY:
+		process_security_program_command(data);
+		break;
+
+	case COMMAND_44_ERASE_SECURITY:
+		process_security_erase_command(data);
+		break;
+
+	case COMMAND_48_READ_SECURITY:
+		process_security_read_command(data);
+		break;
+
+	case COMMAND_4B_RDUID:
+		process_unique_id_command(data);
+		break;
+
 	case COMMAND_90_REMS:
 		process_status_rems_command(data);
 		break;
@@ -621,6 +762,8 @@ void generic_spi_flash_device::write(u8 data)
 
 void generic_spi_flash_device::nvram_default()
 {
+	if (m_security)
+		std::fill_n(m_security.get(), m_security_count * SECURITY_REGISTER_SIZE, 0xff);
 }
 
 bool generic_spi_flash_device::nvram_read(util::read_stream &file)
@@ -631,11 +774,28 @@ bool generic_spi_flash_device::nvram_read(util::read_stream &file)
 	}
 
 	auto const [err, actual] = util::read(file, m_spiptr, m_length);
-	return !err && (actual == m_length);
+	if (err || (actual != m_length))
+		return false;
+
+	if (m_security)
+	{
+		size_t const security_length = m_security_count * SECURITY_REGISTER_SIZE;
+		auto const [security_err, security_actual] = util::read(file, m_security.get(), security_length);
+		return !security_err && (security_actual == security_length);
+	}
+	return true;
 }
 
 bool generic_spi_flash_device::nvram_write(util::write_stream &file)
 {
 	auto const [err, actual] = util::write(file, m_spiptr, m_length);
-	return !err;
+	if (err)
+		return false;
+
+	if (m_security)
+	{
+		auto const [security_err, security_actual] = util::write(file, m_security.get(), m_security_count * SECURITY_REGISTER_SIZE);
+		return !security_err;
+	}
+	return true;
 }
