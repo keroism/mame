@@ -3009,6 +3009,18 @@ end
 
 ---------------------------------------------------
 --
+--@src/devices/machine/pan1026.h,MACHINES["PAN1026"] = true
+---------------------------------------------------
+
+if MACHINES["PAN1026"] then
+	files {
+		MAME_DIR .. "src/devices/machine/pan1026.cpp",
+		MAME_DIR .. "src/devices/machine/pan1026.h",
+	}
+end
+
+---------------------------------------------------
+--
 --@src/devices/machine/pcf8573.h,MACHINES["PCF8573"] = true
 ---------------------------------------------------
 
@@ -3395,6 +3407,18 @@ if MACHINES["RA17XX"] then
 	files {
 		MAME_DIR .. "src/devices/machine/ra17xx.cpp",
 		MAME_DIR .. "src/devices/machine/ra17xx.h",
+	}
+end
+
+---------------------------------------------------
+--
+--@src/devices/machine/radio_link.h,MACHINES["RADIO_LINK"] = true
+---------------------------------------------------
+
+if MACHINES["RADIO_LINK"] then
+	files {
+		MAME_DIR .. "src/devices/machine/radio_link.cpp",
+		MAME_DIR .. "src/devices/machine/radio_link.h",
 	}
 end
 

@@ -42,15 +42,17 @@
     Asleep, the unit only reacts to the button, which has to be held for about
     two seconds.
 
-    TODO:
-    - radio, used to visit the pet of another unit; the search for one just goes
-      on until the button is pressed
+    The radio is used to visit the pet of another unit, by going to the park with
+    both of them. To try that with two instances of MAME, set them up as
+    described in machine/radio_link.cpp and give each its own nvram_directory.
 */
 
 #include "emu.h"
 
 #include "machine/generalplus_gpce5_soc.h"
 #include "machine/generic_spi_flash.h"
+#include "machine/pan1026.h"
+#include "machine/radio_link.h"
 #include "video/st7735_lcdc.h"
 
 #include "screen.h"
@@ -67,10 +69,10 @@ public:
 		m_maincpu(*this, "maincpu"),
 		m_spiflash(*this, "spiflash"),
 		m_lcdc(*this, "lcdc"),
+		m_radio(*this, "radio"),
+		m_radio_link(*this, "radio_link"),
 		m_spirom(*this, "spi")
 	{ }
-
-	static constexpr feature_type unemulated_features() { return feature::COMMS; }
 
 	void bitzeedh(machine_config &config) ATTR_COLD;
 
@@ -88,6 +90,8 @@ private:
 	required_device<generalplus_gpce5_device> m_maincpu;
 	required_device<generic_spi_flash_device> m_spiflash;
 	required_device<st7735_lcdc_device> m_lcdc;
+	required_device<pan1026_device> m_radio;
+	required_device<radio_link_device> m_radio_link;
 	required_memory_region m_spirom;
 
 	u8 m_lcd_power = 0;
@@ -139,6 +143,10 @@ void bitzee_doghouse_state::porta_w(offs_t offset, u16 data, u16 mem_mask)
 void bitzee_doghouse_state::portb_w(offs_t offset, u16 data, u16 mem_mask)
 {
 	m_lcd_cs = BIT(data | ~mem_mask, 12);
+
+	m_radio->csn_w(BIT(data | ~mem_mask, 0));
+	m_radio->data_w(BIT(data, 14));
+	m_radio->sck_w(BIT(data, 13));
 }
 
 void bitzee_doghouse_state::spi2_w(u8 data)
@@ -199,6 +207,13 @@ void bitzee_doghouse_state::bitzeedh(machine_config &config)
 
 	ST7735(config, m_lcdc, 0);
 	m_lcdc->set_rotate_portrait(false);
+
+	PAN1026(config, m_radio, 16_MHz_XTAL);
+	m_radio->data_cb().set(m_maincpu, FUNC(generalplus_gpce5_device::portb_w<14>));
+	m_radio->set_air_callback(m_radio_link, FUNC(radio_link_device::send));
+
+	RADIO_LINK(config, m_radio_link);
+	m_radio_link->set_receive_callback(m_radio, FUNC(pan1026_device::air_w));
 
 	SPEAKER(config, "speaker").front_center();
 }
