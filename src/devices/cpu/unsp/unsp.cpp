@@ -286,8 +286,10 @@ void unsp_device::device_start()
 	state_add(STATE_GENPCBASE, "CURPC", m_debugger_temp).callexport().noshow();
 
 	save_item(NAME(m_core->m_r));
+	save_item(NAME(m_core->m_secbank));
 	save_item(NAME(m_core->m_enable_irq));
 	save_item(NAME(m_core->m_enable_fiq));
+	save_item(NAME(m_core->m_fiq));
 	save_item(NAME(m_core->m_irq));
 	save_item(NAME(m_core->m_fir_move));
 	save_item(NAME(m_core->m_sirq));
@@ -301,6 +303,7 @@ void unsp_device::device_start()
 	save_item(NAME(m_core->m_divq_bit));
 	save_item(NAME(m_core->m_divq_dividend));
 	save_item(NAME(m_core->m_divq_divisor));
+	save_item(NAME(m_core->m_divq_a));
 
 	set_icountptr(m_core->m_icount);
 }

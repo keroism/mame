@@ -36,8 +36,9 @@
     while they access the flash by themselves.
 
     TODO:
-    - SPU (the program of the only known user mixes its sound in software)
-    - UART, PWM outputs, capture, IR and touch key sensing
+    - SPU (the programs of the known users mix their sound in software)
+    - UART, capture and IR
+    - the touch block's timers for other uses than touch key sensing
     - DMA requests other than SPI2 and memory to memory
     - watchdog
 */
@@ -81,6 +82,10 @@ constexpr u16 INT_KEY     = 0x0010;
 constexpr u16 INT_EXT1    = 0x0002;
 constexpr u16 INT_EXT2    = 0x0001;
 
+// P_INT2_Ctrl, P_INT2_Status and P_FIQ_Sel2
+constexpr u16 INT2_TOUCH_A = 0x1000;
+constexpr u16 INT2_TOUCH_B = 0x0800;
+
 // the sources behind each interrupt line
 constexpr u16 IRQ_SOURCES[8][2] =
 {
@@ -122,6 +127,18 @@ constexpr u16 ADC_V12_MILLIVOLTS = 1162;
 constexpr unsigned DMA_REQUEST_SPI2 = 3;
 constexpr unsigned DMA_REQUEST_MEM  = 7;
 
+// P_PWMx_Ctrl
+constexpr unsigned PWM_ENABLE = 14;
+
+// P_CTS_Ctrl0 and P_CTS_Ctrl1
+constexpr unsigned TOUCH_ENABLE = 0;
+constexpr unsigned TOUCH_START  = 0;
+
+// Rates of the touch oscillator with a pad connected. They depend on the
+// capacitance of the pad, a finger adds to it and slows the oscillator down.
+constexpr u32 TOUCH_RATE_IDLE    = 1'000'000;
+constexpr u32 TOUCH_RATE_TOUCHED =   900'000;
+
 } // anonymous namespace
 
 
@@ -138,6 +155,7 @@ generalplus_gpce5_device::generalplus_gpce5_device(const machine_config &mconfig
 	, m_spi2_tx(*this)
 	, m_spi2_rx(*this, 0xff)
 	, m_adc_in(*this, 0)
+	, m_pwm_out(*this)
 {
 }
 
@@ -153,6 +171,8 @@ void generalplus_gpce5_device::internal_map(address_map &map)
 
 	map(0x003010, 0x003015).rw(FUNC(generalplus_gpce5_device::timer_r), FUNC(generalplus_gpce5_device::timer_w));
 	map(0x003016, 0x003016).rw(FUNC(generalplus_gpce5_device::timer_ctrl_r), FUNC(generalplus_gpce5_device::timer_ctrl_w));
+
+	map(0x003020, 0x003028).rw(FUNC(generalplus_gpce5_device::pwm_ctrl_r), FUNC(generalplus_gpce5_device::pwm_ctrl_w));
 
 	map(0x003030, 0x003030).rw(FUNC(generalplus_gpce5_device::system_clock_r), FUNC(generalplus_gpce5_device::system_clock_w));
 	map(0x003031, 0x003031).w(FUNC(generalplus_gpce5_device::system_reset_w));
@@ -196,6 +216,10 @@ void generalplus_gpce5_device::internal_map(address_map &map)
 	map(0x0030c0, 0x0030c0).w(FUNC(generalplus_gpce5_device::uart_data_w));
 	map(0x0030c4, 0x0030c4).r(FUNC(generalplus_gpce5_device::uart_status_r));
 
+	map(0x0030d0, 0x0030d1).rw(FUNC(generalplus_gpce5_device::touch_ctrl_r), FUNC(generalplus_gpce5_device::touch_ctrl_w));
+	map(0x0030d2, 0x0030d5).rw(FUNC(generalplus_gpce5_device::touch_timer_r), FUNC(generalplus_gpce5_device::touch_timer_w));
+	map(0x0030d6, 0x0030d6).r(FUNC(generalplus_gpce5_device::touch_capture_r));
+
 	map(0x0030e0, 0x0030e0).rw(FUNC(generalplus_gpce5_device::spi_ctrl_r<0>), FUNC(generalplus_gpce5_device::spi_ctrl_w<0>));
 	map(0x0030e1, 0x0030e1).rw(FUNC(generalplus_gpce5_device::spi_tx_status_r<0>), FUNC(generalplus_gpce5_device::spi_tx_status_w<0>));
 	map(0x0030e2, 0x0030e2).w(FUNC(generalplus_gpce5_device::spi_tx_data_w<0>));
@@ -229,9 +253,11 @@ void generalplus_gpce5_device::device_start()
 	m_adc_timer = timer_alloc(FUNC(generalplus_gpce5_device::adc_done), this);
 	for (emu_timer *&timer : m_dma_timer)
 		timer = timer_alloc(FUNC(generalplus_gpce5_device::dma_done), this);
+	m_touch_timer = timer_alloc(FUNC(generalplus_gpce5_device::touch_done), this);
 
 	for (gpio_port &port : m_port)
 		port = gpio_port{};
+	std::fill(std::begin(m_touch_pads), std::end(m_touch_pads), 0);
 	m_software_reset = false;
 
 	save_item(STRUCT_MEMBER(m_port, buffer));
@@ -263,6 +289,7 @@ void generalplus_gpce5_device::device_start()
 	save_item(NAME(m_other_regs));
 	save_item(NAME(m_io_ctrl));
 	save_item(NAME(m_timer_ctrl));
+	save_item(NAME(m_pwm_ctrl));
 	save_item(NAME(m_system_clock));
 	save_item(NAME(m_reset_lvd_ctrl));
 	save_item(NAME(m_cache_ctrl));
@@ -277,6 +304,11 @@ void generalplus_gpce5_device::device_start()
 	save_item(NAME(m_adc_data));
 	save_item(NAME(m_spi_bank));
 	save_item(NAME(m_dma_intsts));
+	save_item(NAME(m_touch_pads));
+	save_item(NAME(m_touch_ctrl));
+	save_item(NAME(m_touch_data));
+	save_item(NAME(m_touch_count));
+	save_item(NAME(m_touch_capture));
 	save_item(NAME(m_timebase));
 	save_item(NAME(m_spi1_cs));
 	save_item(NAME(m_software_reset));
@@ -320,6 +352,10 @@ void generalplus_gpce5_device::device_reset()
 	m_adc_data = 0;
 	m_spi_bank = 0;
 	m_dma_intsts = 0;
+	std::fill(std::begin(m_touch_ctrl), std::end(m_touch_ctrl), 0);
+	std::fill(std::begin(m_touch_data), std::end(m_touch_data), 0);
+	std::fill(std::begin(m_touch_count), std::end(m_touch_count), 0);
+	m_touch_capture = 0;
 	m_timebase = 0;
 	m_spi1_cs = 1;
 
@@ -334,6 +370,7 @@ void generalplus_gpce5_device::device_reset()
 	for (emu_timer *timer : m_dma_timer)
 		timer->adjust(attotime::never);
 	m_adc_timer->adjust(attotime::never);
+	m_touch_timer->adjust(attotime::never);
 	m_timebase_timer->adjust(attotime::from_hz(4096), 0, attotime::from_hz(4096));
 
 	// the slowest clock is the default
@@ -343,6 +380,8 @@ void generalplus_gpce5_device::device_reset()
 	for (unsigned port = 0; port < PORTS; port++)
 		update_port(port);
 	m_spi1_cs_cb(m_spi1_cs);
+	for (unsigned channel = 0; channel < PWM_CHANNELS; channel++)
+		pwm_ctrl_w(channel, 0);
 	update_dac(0);
 	update_dac(1);
 }
@@ -563,9 +602,19 @@ void generalplus_gpce5_device::fiq_sel_w(u16 data)
 
 // Timers
 
+// The header gives all of the timers the same clocks, but the two slowest ones
+// have to be four times faster for timer B. bitzeehp times the columns of its
+// display with it: they start from a table entry after one coil reversal, or
+// for an earlier start after the one before it, 25ms ahead by timer C. The
+// longest delay of the second kind is 64036 counts at half the rate of the
+// first, and that takes 25ms only at a 32nd of the system clock. The columns
+// would also take longer than the whole swing at the rate in the header.
+
 u32 generalplus_gpce5_device::timer_clock(unsigned which) const
 {
 	unsigned const source = BIT(m_timer_ctrl, which * 4, 4);
+	if ((which == 1) && (source >= 14))
+		return clock() >> (source - 10);
 	if (source >= 8)
 		return clock() >> (source - 8);
 	if (source == 3)
@@ -673,6 +722,26 @@ void generalplus_gpce5_device::timebase_clear_w(u16 data)
 {
 	m_timebase = 0;
 	m_timebase_timer->adjust(attotime::from_hz(4096), 0, attotime::from_hz(4096));
+}
+
+
+// PWM outputs
+//
+// Only the duty is reported, there's no use for the clock selected so far.
+
+u16 generalplus_gpce5_device::pwm_ctrl_r(offs_t offset)
+{
+	return m_pwm_ctrl[offset];
+}
+
+void generalplus_gpce5_device::pwm_ctrl_w(offs_t offset, u16 data)
+{
+	// the bit that clears the counter isn't kept
+	m_pwm_ctrl[offset] = data & 0x7fff;
+
+	// anything over 256 is a square wave
+	u16 const duty = BIT(data, 0, 9);
+	m_pwm_out[offset](BIT(data, PWM_ENABLE) ? ((duty > 256) ? 128 : duty) : 0);
 }
 
 
@@ -1068,6 +1137,10 @@ void generalplus_gpce5_device::spi_bank_w(u16 data)
 //
 // The data is moved at once; the channel stays busy for the time the transfer
 // takes, and programs don't touch the buffers until it is done.
+//
+// SPI2 has its own enable for sending with DMA. Programs set it to start every
+// transfer, after the channel is set up and the chip is selected, and never
+// clear it, so it has to go off by itself when the transfer is over.
 
 void generalplus_gpce5_device::dma_start(unsigned channel)
 {
@@ -1105,6 +1178,8 @@ TIMER_CALLBACK_MEMBER(generalplus_gpce5_device::dma_done)
 {
 	m_dma[param].busy = false;
 	m_dma[param].ctrl0 &= ~0x0001;
+	if (BIT(m_dma[param].ctrl0, 12, 4) == DMA_REQUEST_SPI2)
+		m_spi[1].man_ctrl &= ~(1 << SPI_MAN_TX_DMA);
 	m_dma_intsts |= 1 << param;
 	if (BIT(m_dma[param].ctrl0, 1))
 		raise_interrupt(0, param ? INT_DMA2 : INT_DMA1);
@@ -1176,4 +1251,88 @@ void generalplus_gpce5_device::uart_data_w(u16 data)
 u16 generalplus_gpce5_device::uart_status_r()
 {
 	return 0x0090; // both FIFOs empty
+}
+
+
+// Touch keys
+//
+// The pad selected sets the rate of an oscillator that timer A counts, while
+// timer B runs from the system clock. Once timer A overflows both stop, with
+// the time its count took captured from timer B.
+
+void generalplus_gpce5_device::set_touch(unsigned port, unsigned bit, int state)
+{
+	if (state)
+		m_touch_pads[port] |= u16(1) << bit;
+	else
+		m_touch_pads[port] &= ~(u16(1) << bit);
+}
+
+u32 generalplus_gpce5_device::touch_clock(unsigned select) const
+{
+	return (select >= 2) ? (clock() >> (select - 2)) : 0;
+}
+
+void generalplus_gpce5_device::touch_start()
+{
+	u16 const ctrl = m_touch_ctrl[1];
+	unsigned const select = BIT(ctrl, 10, 3);
+	u32 rate = touch_clock(select);
+	if (select == 1)
+		rate = BIT(m_touch_pads[BIT(ctrl, 2)], BIT(ctrl, 4, 4)) ? TOUCH_RATE_TOUCHED : TOUCH_RATE_IDLE;
+
+	if (rate)
+	{
+		attotime const duration = attotime::from_ticks(0x10000 - m_touch_count[0], rate);
+		u32 const timer_b_rate = touch_clock(BIT(ctrl, 13, 3));
+		u32 const elapsed = timer_b_rate ? duration.as_ticks(timer_b_rate) : 0;
+		m_touch_timer->adjust(duration, m_touch_count[1] + elapsed);
+	}
+	else
+	{
+		logerror("%s: touch timer A started without a clock, control %04x\n", machine().describe_context(), ctrl);
+	}
+}
+
+TIMER_CALLBACK_MEMBER(generalplus_gpce5_device::touch_done)
+{
+	m_touch_capture = u16(param);
+	m_touch_count[0] = m_touch_data[0];
+	m_touch_count[1] = m_touch_capture;
+	raise_interrupt(1, INT2_TOUCH_A | ((param > 0xffff) ? INT2_TOUCH_B : 0));
+}
+
+u16 generalplus_gpce5_device::touch_ctrl_r(offs_t offset)
+{
+	return m_touch_ctrl[offset];
+}
+
+void generalplus_gpce5_device::touch_ctrl_w(offs_t offset, u16 data)
+{
+	u16 const old = m_touch_ctrl[offset];
+	m_touch_ctrl[offset] = data;
+
+	if (!BIT(m_touch_ctrl[0], TOUCH_ENABLE) || !BIT(m_touch_ctrl[1], TOUCH_START))
+		m_touch_timer->adjust(attotime::never);
+	else if ((offset == 0) ? BIT(~old, TOUCH_ENABLE) : BIT(~old, TOUCH_START))
+		touch_start();
+}
+
+u16 generalplus_gpce5_device::touch_timer_r(offs_t offset)
+{
+	return BIT(offset, 0) ? m_touch_count[offset >> 1] : m_touch_data[offset >> 1];
+}
+
+void generalplus_gpce5_device::touch_timer_w(offs_t offset, u16 data)
+{
+	// writing any value to a counter reloads it
+	if (BIT(offset, 0))
+		m_touch_count[offset >> 1] = m_touch_data[offset >> 1];
+	else
+		m_touch_data[offset >> 1] = data;
+}
+
+u16 generalplus_gpce5_device::touch_capture_r()
+{
+	return m_touch_capture;
 }

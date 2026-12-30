@@ -37,10 +37,17 @@ public:
 	// comparator ADC inputs in millivolts, 0 is IOA11 and 4 is IOA7
 	template <unsigned Channel> auto adc_in() { return m_adc_in[Channel].bind(); }
 
+	// duty of the PWM outputs on IOA0-8, from 0 to 256
+	template <unsigned Channel> auto pwm_out() { return m_pwm_out[Channel].bind(); }
+
 	// external level on a pin
 	template <unsigned Bit> void porta_w(int state) { set_pin(0, Bit, state); }
 	template <unsigned Bit> void portb_w(int state) { set_pin(1, Bit, state); }
 	template <unsigned Bit> void portc_w(int state) { set_pin(2, Bit, state); }
+
+	// a finger on the touch pad connected to a pin
+	template <unsigned Bit> void porta_touch_w(int state) { set_touch(0, Bit, state); }
+	template <unsigned Bit> void portb_touch_w(int state) { set_touch(1, Bit, state); }
 
 protected:
 	virtual void device_start() override ATTR_COLD;
@@ -52,6 +59,7 @@ private:
 	static constexpr unsigned TIMERS = 3;
 	static constexpr unsigned DMA_CHANNELS = 2;
 	static constexpr unsigned SPI_FIFO_DEPTH = 8;
+	static constexpr unsigned PWM_CHANNELS = 9;
 
 	struct gpio_port
 	{
@@ -111,6 +119,9 @@ private:
 	u16 timer_ctrl_r();
 	void timer_ctrl_w(u16 data);
 
+	u16 pwm_ctrl_r(offs_t offset);
+	void pwm_ctrl_w(offs_t offset, u16 data);
+
 	u16 system_clock_r();
 	void system_clock_w(u16 data);
 	void system_reset_w(u16 data);
@@ -165,10 +176,17 @@ private:
 	void uart_data_w(u16 data);
 	u16 uart_status_r();
 
+	u16 touch_ctrl_r(offs_t offset);
+	void touch_ctrl_w(offs_t offset, u16 data);
+	u16 touch_timer_r(offs_t offset);
+	void touch_timer_w(offs_t offset, u16 data);
+	u16 touch_capture_r();
+
 	u16 other_r(offs_t offset);
 	void other_w(offs_t offset, u16 data);
 
 	void set_pin(unsigned port, unsigned bit, int state);
+	void set_touch(unsigned port, unsigned bit, int state);
 	void update_port(unsigned port);
 	void update_spi1_cs();
 	u32 spi_byte_clocks(unsigned which) const;
@@ -188,11 +206,14 @@ private:
 	void adc_start();
 	void dma_start(unsigned channel);
 	void dma_stop(unsigned channel);
+	u32 touch_clock(unsigned select) const;
+	void touch_start();
 
 	TIMER_CALLBACK_MEMBER(timer_overflow);
 	TIMER_CALLBACK_MEMBER(timebase_tick);
 	TIMER_CALLBACK_MEMBER(adc_done);
 	TIMER_CALLBACK_MEMBER(dma_done);
+	TIMER_CALLBACK_MEMBER(touch_done);
 	TIMER_CALLBACK_MEMBER(software_reset);
 
 	required_shared_ptr<u16> m_ram;
@@ -206,11 +227,13 @@ private:
 	devcb_write8 m_spi2_tx;
 	devcb_read8 m_spi2_rx;
 	devcb_read16::array<5> m_adc_in;
+	devcb_write16::array<PWM_CHANNELS> m_pwm_out;
 
 	emu_timer *m_overflow_timer[TIMERS];
 	emu_timer *m_timebase_timer;
 	emu_timer *m_adc_timer;
 	emu_timer *m_dma_timer[DMA_CHANNELS];
+	emu_timer *m_touch_timer;
 
 	gpio_port m_port[PORTS];
 	timer_channel m_timer[TIMERS];
@@ -220,6 +243,7 @@ private:
 	u16 m_other_regs[0x100];
 	u16 m_io_ctrl;
 	u16 m_timer_ctrl;
+	u16 m_pwm_ctrl[PWM_CHANNELS];
 	u16 m_system_clock;
 	u16 m_reset_lvd_ctrl;
 	u16 m_cache_ctrl;
@@ -234,6 +258,11 @@ private:
 	u16 m_adc_data;
 	u16 m_spi_bank;
 	u16 m_dma_intsts;
+	u16 m_touch_pads[2];    // pads with a finger on them
+	u16 m_touch_ctrl[2];
+	u16 m_touch_data[2];    // timers A and B of the touch block
+	u16 m_touch_count[2];
+	u16 m_touch_capture;
 	u16 m_timebase;
 	u8 m_spi1_cs;
 	bool m_software_reset;

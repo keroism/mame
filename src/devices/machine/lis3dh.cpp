@@ -2,9 +2,14 @@
 // copyright-holders:keroism
 /***************************************************************************
 
-    ST LIS3DH 3-axis accelerometer, I2C interface
+    ST LIS3DH 3-axis accelerometer
+    Silan SC7A20H 3-axis accelerometer
 
-    The LIS2DH and LIS2DH12 share its registers.
+    The LIS2DH and LIS2DH12 share the registers of the LIS3DH. The SC7A20H is
+    nearly compatible: it differs in its identification, output data rates and
+    sensitivity, always gives 12 bits, and has a second set of registers from
+    40h. The SPI interface only has 6 address bits, a register selects the set
+    it accesses.
 
     The acceleration is sampled at the output data rate and converted at the
     low power (8 bit), normal (10 bit) or high resolution (12 bit) setting
@@ -19,12 +24,13 @@
       (the trigger is never raised, so stream to FIFO acts as stream), with
       its watermark and overrun flags
     - INT1 on data ready, FIFO watermark and FIFO overrun, active high or low
-    - register auto increment when bit 7 of the sub-address is set, wrapping
-      from OUT_Z_H back to OUT_X_L while the FIFO is in use, as burst reads
-      of the FIFO rely on
+    - register auto increment when bit 7 of the sub-address (bit 6 of the
+      first byte with SPI) is set, wrapping from OUT_Z_H back to OUT_X_L while
+      the FIFO is in use, as burst reads of the FIFO rely on
 
     Not emulated:
-    - the SPI interface
+    - the 3 wire SPI interface
+    - oversampling, the low pass filter and FIFO_DATA of the SC7A20H
     - the auxiliary ADC and the temperature sensor (they read 0)
     - the inertial interrupt generators, click detection, sleep to wake,
       the high pass filter and INT2
@@ -36,12 +42,14 @@
 
 #define LOG_I2C    (1U << 1)
 #define LOG_REG    (1U << 2)
+#define LOG_SPI    (1U << 3)
 
 #define VERBOSE (0)
 #include "logmacro.h"
 
 
 DEFINE_DEVICE_TYPE(LIS3DH, lis3dh_device, "lis3dh", "ST LIS3DH 3-axis accelerometer")
+DEFINE_DEVICE_TYPE(SC7A20H, sc7a20h_device, "sc7a20h", "Silan SC7A20H 3-axis accelerometer")
 
 namespace {
 
@@ -62,14 +70,26 @@ enum : u8
 	REG_FIFO_SRC   = 0x2f,
 	REG_INT1_SRC   = 0x31,
 	REG_INT2_SRC   = 0x35,
-	REG_CLICK_SRC  = 0x39
+	REG_CLICK_SRC  = 0x39,
+
+	// SC7A20H
+	REG_SPI_CTRL   = 0x0e,
+	REG_OUT_X_NEW  = 0x61,
+	REG_OUT_Z_NEW  = 0x65,
+	REG_SOFT_RESET = 0x68,
+	REG_VERSION    = 0x70
 };
 
 } // anonymous namespace
 
 
 lis3dh_device::lis3dh_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
-	device_t(mconfig, LIS3DH, tag, owner, clock),
+	lis3dh_device(mconfig, LIS3DH, tag, owner, clock)
+{
+}
+
+lis3dh_device::lis3dh_device(const machine_config &mconfig, device_type type, const char *tag, device_t *owner, u32 clock) :
+	device_t(mconfig, type, tag, owner, clock),
 	m_accel_in(*this, 0),
 	m_int1_cb(*this),
 	m_sample_timer(nullptr),
@@ -101,6 +121,8 @@ void lis3dh_device::device_start()
 	save_item(NAME(m_scl));
 	save_item(NAME(m_sda));
 	save_item(NAME(m_sda_out));
+	save_item(NAME(m_spi_state));
+	save_item(NAME(m_spi_out));
 
 	m_int1 = 0;
 }
@@ -133,6 +155,9 @@ void lis3dh_device::device_reset()
 	m_sda = 1;
 	m_sda_out = 1;
 
+	m_spi_state = SPI_IDLE;
+	m_spi_out = 0xff;
+
 	update_int1();
 }
 
@@ -141,17 +166,21 @@ void lis3dh_device::device_reset()
 //  SAMPLING
 //**************************************************************************
 
-void lis3dh_device::start_sampling()
+u32 lis3dh_device::data_rate() const
 {
 	static const u32 rates[10] = { 0, 1, 10, 25, 50, 100, 200, 400, 1620, 1344 };
 
 	const u8 odr = m_regs[REG_CTRL1] >> 4;
 	const bool lowpower = BIT(m_regs[REG_CTRL1], 3);
-
-	u32 rate = (odr < 10) ? rates[odr] : 0;
 	if (odr == 9 && lowpower)
-		rate = 5376;
+		return 5376;
 
+	return (odr < 10) ? rates[odr] : 0;
+}
+
+void lis3dh_device::start_sampling()
+{
+	const u32 rate = data_rate();
 	if (rate)
 		m_sample_timer->adjust(attotime::from_hz(rate), 0, attotime::from_hz(rate));
 	else
@@ -328,7 +357,7 @@ void lis3dh_device::update_int1()
 
 u8 lis3dh_device::read_reg(u8 reg)
 {
-	if (reg >= std::size(m_regs))
+	if (reg >= 0x40)
 		return 0;
 
 	if (reg == REG_STATUS && fifo_enabled())
@@ -394,7 +423,7 @@ void lis3dh_device::write_reg(u8 reg, u8 data)
 {
 	LOGMASKED(LOG_REG, "write %02x = %02x\n", reg, data);
 
-	if (reg >= std::size(m_regs))
+	if (reg >= 0x40)
 		return;
 
 	switch (reg)
@@ -588,4 +617,112 @@ void lis3dh_device::write_scl(int state)
 		advance_pointer();
 		m_sda_out = BIT(m_shift, 7);
 	}
+}
+
+
+//**************************************************************************
+//  SPI
+//**************************************************************************
+
+// The first byte after the chip select has the direction in bit 7, high to
+// read, and the auto increment in bit 6.
+
+void lis3dh_device::spi_cs_w(int state)
+{
+	if (state)
+		m_spi_state = SPI_IDLE;
+	else if (m_spi_state == SPI_IDLE)
+		m_spi_state = SPI_COMMAND;
+	m_spi_out = 0xff;
+}
+
+void lis3dh_device::spi_w(u8 data)
+{
+	switch (m_spi_state)
+	{
+	case SPI_COMMAND:
+		m_pointer = spi_address(data);
+		m_autoinc = BIT(data, 6);
+		m_spi_state = BIT(data, 7) ? SPI_READ : SPI_WRITE;
+		LOGMASKED(LOG_SPI, "SPI %s %02x\n", BIT(data, 7) ? "read" : "write", m_pointer);
+		break;
+
+	case SPI_WRITE:
+		write_reg(m_pointer, data);
+		advance_pointer();
+		break;
+
+	case SPI_READ:
+		m_spi_out = read_reg(m_pointer);
+		advance_pointer();
+		break;
+	}
+}
+
+
+//**************************************************************************
+//  SC7A20H
+//**************************************************************************
+
+sc7a20h_device::sc7a20h_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
+	lis3dh_device(mconfig, SC7A20H, tag, owner, clock)
+{
+}
+
+void sc7a20h_device::device_reset()
+{
+	lis3dh_device::device_reset();
+
+	m_regs[REG_WHO_AM_I] = 0x11;
+	m_regs[REG_CTRL0] = 0x00;
+	m_regs[REG_VERSION] = 0x28;
+}
+
+u32 sc7a20h_device::data_rate() const
+{
+	static const u32 rates[12] = { 0, 2, 13, 25, 50, 100, 200, 400, 800, 1480, 2660, 4434 }; // 1.56 and 12.5 rounded
+
+	const u8 odr = m_regs[REG_CTRL1] >> 4;
+	return (odr < std::size(rates)) ? rates[odr] : 0;
+}
+
+s16 sc7a20h_device::to_output(s16 mg) const
+{
+	// 1024 digits per g at 2g full scale
+	const int fs = BIT(m_regs[REG_CTRL4], 4, 2);
+	const int digits = std::clamp((mg * 1024) / (1000 << fs), -2048, 2047);
+	return s16(digits * 16);
+}
+
+u8 sc7a20h_device::spi_address(u8 command) const
+{
+	return (command & 0x3f) | (BIT(m_regs[REG_SPI_CTRL], 4) << 6);
+}
+
+u8 sc7a20h_device::read_reg(u8 reg)
+{
+	if (reg < 0x40)
+		return lis3dh_device::read_reg(reg);
+
+	// the newest sample again, high bytes first
+	if (reg >= REG_OUT_X_NEW && reg <= REG_OUT_Z_NEW + 1)
+	{
+		const u16 value = output((reg - REG_OUT_X_NEW) >> 1);
+		return BIT(reg, 0) ? u8(value >> 8) : u8(value);
+	}
+
+	return m_regs[reg];
+}
+
+void sc7a20h_device::write_reg(u8 reg, u8 data)
+{
+	if (reg < 0x40)
+	{
+		lis3dh_device::write_reg(reg, data);
+		return;
+	}
+
+	LOGMASKED(LOG_REG, "write %02x = %02x\n", reg, data);
+	if (reg == REG_SOFT_RESET && data == 0xa5)
+		reset();
 }
