@@ -26,7 +26,7 @@ void unsp_device::execute_remaining(const uint16_t op)
 	{
 		r0 = opn;
 		r1 = opa;
-		m_core->m_icount -= 4 + 2 * r0;
+		eat_cycles(4 + 2 * r0, 1 + r0);
 
 		while (r0--)
 		{
@@ -38,7 +38,7 @@ void unsp_device::execute_remaining(const uint16_t op)
 	{
 		if (op == 0x9a98) // reti
 		{
-			m_core->m_icount -= 8;
+			eat_cycles(8, m_core->m_ine ? 3 : 2);
 			if (m_core->m_ine)
 			{
 				set_fr(pop(&m_core->m_r[REG_SP]));
@@ -63,7 +63,7 @@ void unsp_device::execute_remaining(const uint16_t op)
 		{
 			r0 = opn;
 			r1 = opa;
-			m_core->m_icount -= 4 + 2 * r0;
+			eat_cycles(4 + 2 * r0, (op == 0x9a90) ? 2 : (2 + r0)); // retf is faster
 
 			while (r0--)
 			{
@@ -80,7 +80,7 @@ void unsp_device::execute_remaining(const uint16_t op)
 	switch (op1)
 	{
 	case 0x00: // r, [bp+imm6]
-		m_core->m_icount -= 6;
+		eat_cycles(6, (op0 == 0x0d) ? 1 : 2);
 
 		r2 = (uint16_t)(m_core->m_r[REG_BP] + (op & 0x3f));
 		if (op0 != 0x0d)
@@ -88,16 +88,16 @@ void unsp_device::execute_remaining(const uint16_t op)
 		break;
 
 	case 0x01: // r, imm6
-		m_core->m_icount -= 2;
+		eat_cycles(2, 1);
 
 		r1 = op & 0x3f;
 		break;
 
 	case 0x03: // Indirect
 	{
-		m_core->m_icount -= (opa == 7 ? 7 : 6);
-
 		const uint8_t lsbits = opn & 3;
+		eat_cycles(opa == 7 ? 7 : 6, lsbits == 3 ? 3 : 2);
+
 		if (opn & 4)
 		{
 			switch (lsbits)
@@ -174,19 +174,19 @@ void unsp_device::execute_remaining(const uint16_t op)
 		switch (opn)
 		{
 		case 0x00: // r
-			m_core->m_icount -= (opa == 7 ? 5 : 3);
+			eat_cycles(opa == 7 ? 5 : 3, 1);
 			r1 = m_core->m_r[opb];
 			break;
 
 		case 0x01: // imm16
-			m_core->m_icount -= (opa == 7 ? 5 : 4);
+			eat_cycles(opa == 7 ? 5 : 4, 2);
 			r0 = m_core->m_r[opb];
 			r1 = read16(UNSP_LPC);
 			add_lpc(1);
 			break;
 
 		case 0x02: // [imm16]
-			m_core->m_icount -= (opa == 7 ? 8 : 7);
+			eat_cycles(opa == 7 ? 8 : 7, 2);
 			r0 = m_core->m_r[opb];
 			r2 = read16(UNSP_LPC);
 			add_lpc(1);
@@ -198,7 +198,7 @@ void unsp_device::execute_remaining(const uint16_t op)
 			break;
 
 		case 0x03: // store [imm16], r
-			m_core->m_icount -= (opa == 7 ? 8 : 7);
+			eat_cycles(opa == 7 ? 8 : 7, 2);
 			r1 = r0;
 			r0 = m_core->m_r[opb];
 			r2 = read16(UNSP_LPC);
@@ -208,7 +208,7 @@ void unsp_device::execute_remaining(const uint16_t op)
 
 		default: // Shifted ops
 		{
-			m_core->m_icount -= (opa == 7 ? 5 : 3);
+			eat_cycles(opa == 7 ? 5 : 3, 1);
 			uint32_t shift = (m_core->m_r[opb] << 4) | m_core->m_sb;
 			if (shift & 0x80000)
 				shift |= 0xf00000;
@@ -221,7 +221,7 @@ void unsp_device::execute_remaining(const uint16_t op)
 		break;
 
 	case 0x05: // More shifted ops
-		m_core->m_icount -= (opa == 7 ? 5 : 3);
+		eat_cycles(opa == 7 ? 5 : 3, 1);
 
 		if (opn & 4) // Shift right
 		{
@@ -239,7 +239,7 @@ void unsp_device::execute_remaining(const uint16_t op)
 
 	case 0x06: // Rotated ops
 	{
-		m_core->m_icount -= (opa == 7 ? 5 : 3);
+		eat_cycles(opa == 7 ? 5 : 3, 1);
 
 		uint32_t shift = (((m_core->m_sb << 16) | m_core->m_r[opb]) << 4) | m_core->m_sb;
 		if (opn & 4) // Rotate right
@@ -257,7 +257,7 @@ void unsp_device::execute_remaining(const uint16_t op)
 	}
 
 	case 0x07: // Direct 6
-		m_core->m_icount -= (opa == 7 ? 6 : 5);
+		eat_cycles(opa == 7 ? 6 : 5, 1);
 		r2 = op & 0x3f;
 		r1 = read16(r2);
 		break;
@@ -271,9 +271,18 @@ void unsp_device::execute_remaining(const uint16_t op)
 	if (write)
 	{
 		if (op1 == 0x04 && opn == 0x03) // store [imm16], r
+		{
 			write16(r2, lres);
+		}
 		else
+		{
 			m_core->m_r[opa] = (uint16_t)lres;
+
+			// the guide doesn't have the 2.0 counts for this, assume that it takes
+			// as much longer as goto mr does
+			if (opa == 7)
+				eat_cycles(0, 2);
+		}
 	}
 }
 

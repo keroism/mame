@@ -468,6 +468,7 @@ inline void unsp_device::trigger_fiq()
 		return;
 
 	standard_irq_callback(UNSP_FIQ_LINE, m_core->m_r[REG_PC]);
+	eat_cycles(0, 4);
 	m_core->m_fiq = 1;
 	// the shift buffer is used to carry bits between the halves of the
 	// multi-word shift idiom the SunPlus compiler emits, so it has to survive
@@ -491,6 +492,7 @@ inline void unsp_device::trigger_irq(int line)
 		return;
 
 	standard_irq_callback(UNSP_IRQ0_LINE+line, m_core->m_r[REG_PC]);
+	eat_cycles(0, m_core->m_ine ? 5 : 4);
 	m_core->m_irq = 1;
 	m_core->m_shadow_sb[0] = m_core->m_sb;
 

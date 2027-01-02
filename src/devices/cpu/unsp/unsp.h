@@ -221,6 +221,12 @@ protected:
 		m_core->m_r[REG_SR] |= (new_lpc >> 16) & 0x3f;
 	}
 
+	// ISA 2.0 cores take far fewer cycles than the older ones for most
+	// instructions. Their counts are from appendix D of the u'nSP Programmer's
+	// Guide, for memory without wait states. Those marked with 0 for the older
+	// cores aren't counted there yet.
+	void eat_cycles(int legacy, int isa20) { m_core->m_icount -= (m_iso >= 20) ? isa20 : legacy; }
+
 	void execute_fxxx_000_group(uint16_t op);
 	void execute_fxxx_001_group(uint16_t op);
 	void execute_fxxx_010_group(uint16_t op);

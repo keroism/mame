@@ -58,6 +58,7 @@ enum : u8
 n55p243_device::n55p243_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock) :
 	device_t(mconfig, N55P243, tag, owner, clock),
 	m_output_cb(*this),
+	m_update_cb(*this),
 	m_enable_cb(*this),
 	m_select_register(REG_SELECT_FIRST)
 {
@@ -166,7 +167,11 @@ void n55p243_device::write_reg(u8 reg, u8 data)
 	m_regs[reg] = data;
 
 	if ((reg >= REG_DUTY) && (reg < REG_DUTY + OUTPUTS))
+	{
 		update_outputs(reg - REG_DUTY, 1);
+		if (reg == REG_DUTY + OUTPUTS - 1)
+			m_update_cb(1);
+	}
 	else if ((reg >= REG_ENABLE) && (reg < REG_ENABLE + 3))
 		update_outputs((reg - REG_ENABLE) * 8, 8);
 	else if ((reg >= REG_PWM_ENABLE) && (reg < REG_PWM_ENABLE + 3))

@@ -31,6 +31,7 @@ void unsp_20_device::execute_extended_group(uint16_t op)
 		// Ext Register
 		// Ra = Ra op Rb
 		// A  = B  op C
+		m_core->m_icount -= 2;
 		uint8_t aluop = (ximm & 0xf000) >> 12;
 		uint8_t rb = (ximm & 0x000f) >> 0;
 		uint8_t ra = (ximm & 0x0e00) >> 9;
@@ -61,6 +62,7 @@ void unsp_20_device::execute_extended_group(uint16_t op)
 			uint8_t rx = (ximm & 0x0e00) >> 9;
 
 			if (size == 0) size = 8;
+			m_core->m_icount -= 2 + size;
 
 			while (size--)
 			{
@@ -75,6 +77,7 @@ void unsp_20_device::execute_extended_group(uint16_t op)
 			uint8_t rx = (ximm & 0x0e00) >> 9;
 
 			if (size == 0) size = 8;
+			m_core->m_icount -= 3 + size;
 
 			while (size--)
 			{
@@ -91,6 +94,7 @@ void unsp_20_device::execute_extended_group(uint16_t op)
 
 		// Ra = Rb op IMM16
 		// A  = B  op C
+		m_core->m_icount -= 3;
 
 		uint8_t aluop = (ximm & 0xf000) >> 12;
 		uint8_t rb = (ximm & 0x000f) >> 0;
@@ -127,6 +131,7 @@ void unsp_20_device::execute_extended_group(uint16_t op)
 
 		// Ra = Rb op [A16]
 		// A  = B  op C
+		m_core->m_icount -= 3;
 
 		uint8_t aluop = (ximm & 0xf000) >> 12;
 		uint8_t rb = (ximm & 0x000f) >> 0;
@@ -157,6 +162,7 @@ void unsp_20_device::execute_extended_group(uint16_t op)
 
 		//[A16] = Ra op Rb
 		// A    = B  op C
+		m_core->m_icount -= 3;
 
 		uint8_t aluop = (ximm & 0xf000) >> 12;
 		uint8_t rb = (ximm & 0x000f) >> 0;
@@ -194,6 +200,7 @@ void unsp_20_device::execute_extended_group(uint16_t op)
 		uint8_t form = (ximm & 0x0018) >> 3;
 
 		r0 = m_core->m_r[rx];
+		m_core->m_icount -= (form == 3) ? 4 : 3;
 
 		switch (form)
 		{
@@ -240,6 +247,7 @@ void unsp_20_device::execute_extended_group(uint16_t op)
 		// Ext IM6
 		// Rx = Rx op IM6
 		// A  = B  op C
+		m_core->m_icount -= 2;
 
 		uint8_t aluop = (ximm & 0xf000) >> 12;
 		uint8_t rx = (ximm & 0x0e00) >> 9;
@@ -278,6 +286,8 @@ void unsp_20_device::execute_extended_group(uint16_t op)
 		uint8_t rx = (ximm & 0x0e00) >> 9;
 		uint8_t imm6 = (ximm & 0x003f) >> 0;
 
+		m_core->m_icount -= (aluop == 0xd) ? 2 : 3;
+
 		uint32_t addr = (uint16_t)(m_core->m_r[REG_BP] + (imm6 & 0x3f));
 
 		uint16_t b = m_core->m_r[rx + 8];
@@ -302,6 +312,7 @@ void unsp_20_device::execute_extended_group(uint16_t op)
 		// Ext A6
 		// Rx = Rx op [A6]
 		// A  = B  op C
+		m_core->m_icount -= 2;
 
 		uint8_t aluop = (ximm & 0xf000) >> 12;
 		uint8_t rx = (ximm & 0x0e00) >> 9;

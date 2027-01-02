@@ -187,7 +187,7 @@ private:
 	void coil_w(u16 data);
 	void led_enable_w(int state);
 	template <unsigned Chip> void led_w(offs_t offset, u8 data);
-	int current_line() const;
+	template <unsigned Chip> void led_update_w(int state);
 	void draw_led(unsigned led, int line);
 
 	u32 screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect);
@@ -208,8 +208,8 @@ private:
 	bitmap_rgb32 m_picture[2];  // being drawn, and the last one completed
 	int m_shift[2] = { };       // how far up they are, in pixels of the screen
 	attotime m_swing_start;
-	attotime m_picture_start;
 	u8 m_led[WIDTH][3] = { };
+	int m_line[3] = { };        // line each LED driver shows next
 	int m_drawn[WIDTH] = { };   // lines drawn by each LED
 	u8 m_coil = 0;
 	u8 m_led_cs = 1;
@@ -380,8 +380,8 @@ void bitzee_flap_state::machine_start()
 	save_item(NAME(m_picture[1]));
 	save_item(NAME(m_shift));
 	save_item(NAME(m_swing_start));
-	save_item(NAME(m_picture_start));
 	save_item(NAME(m_led));
+	save_item(NAME(m_line));
 	save_item(NAME(m_drawn));
 	save_item(NAME(m_coil));
 	save_item(NAME(m_led_cs));
@@ -549,38 +549,23 @@ void bitzee_flap_state::led_enable_w(int state)
 	if (!state)
 		return;
 
-	static constexpr int DEFAULT_START = 25'250; // microseconds
+	static constexpr int DEFAULT_START = 25'160; // microseconds
 	static constexpr int STEP = 195;
 
 	int const start = int((machine().time() - m_swing_start).as_ticks(1'000'000));
 	m_shift[0] = int(std::lround(double(start - DEFAULT_START) / STEP)) * PIXEL / 4;
-	m_picture_start = machine().time();
+	std::fill(std::begin(m_line), std::end(m_line), 0);
 	std::fill(std::begin(m_drawn), std::end(m_drawn), 0);
 }
 
-// The strip doesn't move at an even speed. The program has a table of how long
-// to show each line to space them evenly, in units of a 16th of the CPU clock,
-// and takes another 146us or so to set up the LEDs for the next one. That varies
-// with the picture, and the LEDs don't all change at once either. It would only
-// show as ragged lines, so the nearest whole line is taken.
-int bitzee_flap_state::current_line() const
+// Each driver gets a new set of duties for every line. The strip doesn't move at an
+// even speed, and the program has a table of how long to show each line to space
+// them evenly, so the lines are counted here and not timed.
+template <unsigned Chip>
+void bitzee_flap_state::led_update_w(int state)
 {
-	static constexpr int SETUP = 746;
-	static constexpr int TIMES[HEIGHT] =
-	{
-		4304, 4106, 3908, 3710, 3512, 3314, 3116, 2918,
-		2720, 2522, 2324, 3124, 2922, 3020, 3118, 2816,
-		3014, 2812, 3010, 3108, 4256, 4554, 6652, 7652
-	};
-
-	int time = int((machine().time() - m_picture_start).as_ticks(81'920'000 / 16));
-	int line = 0;
-	while ((line < HEIGHT) && (time >= (TIMES[line] + SETUP) / 2))
-	{
-		time -= TIMES[line] + SETUP;
-		line++;
-	}
-	return line;
+	if (state && (m_line[Chip] < HEIGHT))
+		m_line[Chip]++;
 }
 
 // An LED leaves a trail of its colour behind until it changes.
@@ -605,7 +590,7 @@ template <unsigned Chip>
 void bitzee_flap_state::led_w(offs_t offset, u8 data)
 {
 	unsigned const led = (Chip * 8) + (7 - (offset & 7));
-	draw_led(led, current_line());
+	draw_led(led, m_line[Chip]);
 	m_led[led][offset >> 3] = data;
 }
 
@@ -656,13 +641,16 @@ void bitzee_flap_state::bitzeehp(machine_config &config)
 	N55P243(config, m_leds[0]);
 	m_leds[0]->set_select_register(0x4a);
 	m_leds[0]->output_cb().set(FUNC(bitzee_flap_state::led_w<0>));
+	m_leds[0]->update_cb().set(FUNC(bitzee_flap_state::led_update_w<0>));
 	m_leds[0]->enable_cb().set(FUNC(bitzee_flap_state::led_enable_w));
 	N55P243(config, m_leds[1]);
 	m_leds[1]->set_select_register(0x4d);
 	m_leds[1]->output_cb().set(FUNC(bitzee_flap_state::led_w<1>));
+	m_leds[1]->update_cb().set(FUNC(bitzee_flap_state::led_update_w<1>));
 	N55P243(config, m_leds[2]);
 	m_leds[2]->set_select_register(0x4c);
 	m_leds[2]->output_cb().set(FUNC(bitzee_flap_state::led_w<2>));
+	m_leds[2]->update_cb().set(FUNC(bitzee_flap_state::led_update_w<2>));
 
 	SC7A20H(config, m_accel);
 	m_accel->x_in().set(FUNC(bitzee_flap_state::accel_r<0>));

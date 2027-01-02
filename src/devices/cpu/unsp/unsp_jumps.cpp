@@ -23,7 +23,7 @@ void unsp_device::execute_jumps(const uint16_t op)
 		}
 		else
 		{
-			m_core->m_icount -= 2;
+			eat_cycles(2, 1);
 		}
 		return;
 	case 1: // JAE
@@ -34,7 +34,7 @@ void unsp_device::execute_jumps(const uint16_t op)
 		}
 		else
 		{
-			m_core->m_icount -= 2;
+			eat_cycles(2, 1);
 		}
 		return;
 	case 2: // JGE
@@ -45,7 +45,7 @@ void unsp_device::execute_jumps(const uint16_t op)
 		}
 		else
 		{
-			m_core->m_icount -= 2;
+			eat_cycles(2, 1);
 		}
 		return;
 	case 3: // JL
@@ -56,7 +56,7 @@ void unsp_device::execute_jumps(const uint16_t op)
 		}
 		else
 		{
-			m_core->m_icount -= 2;
+			eat_cycles(2, 1);
 		}
 		return;
 	case 4: // JNE
@@ -67,7 +67,7 @@ void unsp_device::execute_jumps(const uint16_t op)
 		}
 		else
 		{
-			m_core->m_icount -= 2;
+			eat_cycles(2, 1);
 		}
 		return;
 	case 5: // JE
@@ -78,7 +78,7 @@ void unsp_device::execute_jumps(const uint16_t op)
 		}
 		else
 		{
-			m_core->m_icount -= 2;
+			eat_cycles(2, 1);
 		}
 		return;
 	case 6: // JPL
@@ -89,7 +89,7 @@ void unsp_device::execute_jumps(const uint16_t op)
 		}
 		else
 		{
-			m_core->m_icount -= 2;
+			eat_cycles(2, 1);
 		}
 		return;
 	case 7: // JMI
@@ -100,7 +100,7 @@ void unsp_device::execute_jumps(const uint16_t op)
 		}
 		else
 		{
-			m_core->m_icount -= 2;
+			eat_cycles(2, 1);
 		}
 		return;
 	case 8: // JBE
@@ -111,7 +111,7 @@ void unsp_device::execute_jumps(const uint16_t op)
 		}
 		else
 		{
-			m_core->m_icount -= 2;
+			eat_cycles(2, 1);
 		}
 		return;
 	case 9: // JA
@@ -122,7 +122,7 @@ void unsp_device::execute_jumps(const uint16_t op)
 		}
 		else
 		{
-			m_core->m_icount -= 2;
+			eat_cycles(2, 1);
 		}
 		return;
 	case 10: // JLE
@@ -133,7 +133,7 @@ void unsp_device::execute_jumps(const uint16_t op)
 		}
 		else
 		{
-			m_core->m_icount -= 2;
+			eat_cycles(2, 1);
 		}
 		return;
 	case 11: // JG
@@ -144,7 +144,7 @@ void unsp_device::execute_jumps(const uint16_t op)
 		}
 		else
 		{
-			m_core->m_icount -= 2;
+			eat_cycles(2, 1);
 		}
 		return;
 	case 12: // JVC (overflow clear, N == S)
@@ -155,7 +155,7 @@ void unsp_device::execute_jumps(const uint16_t op)
 		}
 		else
 		{
-			m_core->m_icount -= 2;
+			eat_cycles(2, 1);
 		}
 		return;
 	case 13: // JVS (overflow set, N != S) (Wrlshunt uses this)
@@ -166,7 +166,7 @@ void unsp_device::execute_jumps(const uint16_t op)
 		}
 		else
 		{
-			m_core->m_icount -= 2;
+			eat_cycles(2, 1);
 		}
 		return;
 	case 14: // JMP

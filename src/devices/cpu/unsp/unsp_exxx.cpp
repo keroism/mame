@@ -34,6 +34,10 @@ void unsp_12_device::execute_exxx_group(uint16_t op)
 	//   Memory BITOP    BITOP [Rd], Rs          1 1 1 0   r r r 1   0 0 b b   0 r r r
 	//   Memory BITOP    BITOP ds:[Rd], Rs       1 1 1 0   r r r 1   0 1 b b   0 r r r
 
+	// MUL and MULS count their own
+	if ((op & 0xf1f8) != 0xe008 && (op & 0xf180) != 0xe080)
+		eat_cycles(0, 1);
+
 	if (((op & 0xf1c8) == 0xe000))
 	{
 		// Register BITOP  BITOP Rd,Rs
@@ -229,7 +233,7 @@ void unsp_12_device::execute_exxx_group(uint16_t op)
 		const uint16_t opa = (op >> 9) & 7;
 		const uint16_t opb = op & 7;
 
-		m_core->m_icount -= 12; // unknown
+		eat_cycles(12, 1); // the older ones are unknown
 
 		LOGMASKED(LOG_UNSP_MULS, "%s: MUL uu with %04x (unsigned) * %04x (unsigned) (fra:%d) :\n", machine().describe_context(), m_core->m_r[opa], m_core->m_r[opb], m_core->m_fra);
 

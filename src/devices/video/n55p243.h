@@ -27,6 +27,10 @@ public:
 	// when it changes
 	auto output_cb() { return m_output_cb.bind(); }
 
+	// called after the duty of the last output has been written, whether it
+	// changes or not, so once for every set of duties written in one go
+	auto update_cb() { return m_update_cb.bind(); }
+
 	// whether any of the outputs has its PWM enabled
 	auto enable_cb() { return m_enable_cb.bind(); }
 
@@ -55,6 +59,7 @@ private:
 	void update_enable();
 
 	devcb_write8 m_output_cb;
+	devcb_write_line m_update_cb;
 	devcb_write_line m_enable_cb;
 
 	u8 m_select_register;

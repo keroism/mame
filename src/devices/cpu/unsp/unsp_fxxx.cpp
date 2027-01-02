@@ -30,28 +30,33 @@ inline void unsp_device::execute_fxxx_000_group(uint16_t op)
 	if (((op & 0xffc0) == 0xfe00) && m_iso >= 12)
 	{
 		// ds = imm6
+		eat_cycles(0, 1);
 		set_ds(op & 0x003f);
 		return;
 	}
 	else if (((op & 0xf1f8) == 0xf020) && m_iso >= 12)
 	{
 		// rx = ds
+		eat_cycles(0, 1);
 		m_core->m_r[op & 0x7] = get_ds();
 		return;
 	}
 	else if (((op & 0xf1f8) == 0xf028) && m_iso >= 12)
 	{
 		// ds = rx
+		eat_cycles(0, 1);
 		set_ds(m_core->m_r[op & 0x7]);
 		return;
 	}
 	else if (((op & 0xf1f8) == 0xf030) && m_iso >= 12)
 	{
+		eat_cycles(0, 1);
 		m_core->m_r[op & 0x7] = get_fr();
 		return;
 	}
 	else if (((op & 0xf1f8) == 0xf038) && m_iso >= 12)
 	{
+		eat_cycles(0, 1);
 		set_fr(m_core->m_r[op & 0x7]);
 		return;
 	}
@@ -63,7 +68,7 @@ inline void unsp_device::execute_fxxx_000_group(uint16_t op)
 
 	const uint16_t opa = (op >> 9) & 7;
 	const uint16_t opb = op & 7;
-	m_core->m_icount -= 12;
+	eat_cycles(12, 1);
 
 	LOGMASKED(LOG_UNSP_MULS, "%s: MUL us with %04x (unsigned) * %04x (signed) (fra:%d) :\n", machine().describe_context(), m_core->m_r[opa], m_core->m_r[opb], m_core->m_fra);
 
@@ -87,7 +92,7 @@ inline void unsp_device::execute_fxxx_001_group(uint16_t op)
 
 	if ((op & 0xf3c0) == 0xf040)
 	{
-		m_core->m_icount -= 9;
+		eat_cycles(9, 3);
 		uint16_t r1 = read16(UNSP_LPC);
 		add_lpc(1);
 		push(m_core->m_r[REG_PC], &m_core->m_r[REG_SP]);
@@ -103,6 +108,7 @@ inline void unsp_device::execute_fxxx_001_group(uint16_t op)
 		uint8_t bitop =  (op & 0x0030) >> 4;
 		uint8_t offset = (op & 0x000f) >> 0;
 		uint8_t d =      (op & 0x0400) >> 10;
+		eat_cycles(0, 2);
 		uint16_t imm16 = read16(UNSP_LPC);
 		add_lpc(1);
 
@@ -191,7 +197,7 @@ inline void unsp_device::execute_fxxx_010_group(uint16_t op)
 
 	if ((op & 0xffc0) == 0xfe80) // apparently 1.2 and above, but jak_capb needs it and otherwise seems 1.0 / 1.1?
 	{
-		m_core->m_icount -= 5;
+		eat_cycles(5, 3);
 		m_core->m_r[REG_PC] = read16(UNSP_LPC);
 		m_core->m_r[REG_SR] &= 0xffc0;
 		m_core->m_r[REG_SR] |= op & 0x3f;
@@ -213,7 +219,7 @@ inline void unsp_device::execute_fxxx_011_group(uint16_t op)
 	// JMPR    1 1 1 1   1 1 1 0   1 1 - -   - - - -
 	if (((op & 0xffc0) == 0xfec0) && m_iso >= 12)
 	{
-		m_core->m_icount -= 5;
+		eat_cycles(5, 3);
 		m_core->m_r[REG_PC] = m_core->m_r[REG_R3];
 		m_core->m_r[REG_SR] &= 0xffc0;
 		m_core->m_r[REG_SR] |= m_core->m_r[REG_R4] & 0x3f;
@@ -243,7 +249,7 @@ inline void unsp_device::execute_fxxx_100_group(uint16_t op)
 
 		LOGMASKED(LOG_UNSP_MULS, "%s: MUL ss with %04x (signed) * %04x (signed) (fra:%d) :\n", machine().describe_context(), m_core->m_r[opa], m_core->m_r[opb], m_core->m_fra);
 
-		m_core->m_icount -= 12;
+		eat_cycles(12, 1);
 		uint32_t lres = m_core->m_r[opa] * m_core->m_r[opb];
 		if (m_core->m_r[opb] & 0x8000)
 		{
@@ -362,6 +368,7 @@ void unsp_12_device::execute_fxxx_101_group(uint16_t op)
 	case 0xf171: case 0xf371: case 0xf571: case 0xf771: case 0xf971: case 0xfb71: case 0xfd71: case 0xff71:
 	case 0xf179: case 0xf379: case 0xf579: case 0xf779: case 0xf979: case 0xfb79: case 0xfd79: case 0xff79:
 	{
+		eat_cycles(0, 3); // in addition to the one counted already
 		uint32_t addr = m_core->m_r[REG_R3] | ((m_core->m_r[REG_R4] & 0x3f) << 16);
 		push(m_core->m_r[REG_PC], &m_core->m_r[REG_SP]);
 		push(m_core->m_r[REG_SR], &m_core->m_r[REG_SP]);
@@ -421,7 +428,7 @@ void unsp_device::execute_fxxx_101_group(uint16_t op)
 	// IRQ       1 1 1 1   - - - 1   0 1 0 0   1 0 0 I
 	// FIRQ      1 1 1 1   - - - 1   0 1 0 0   1 1 F 0
 
-	m_core->m_icount -= 2;
+	eat_cycles(2, 0); // one was counted already
 
 	switch (op)
 	{
@@ -458,6 +465,7 @@ void unsp_device::execute_fxxx_101_group(uint16_t op)
 	case 0xf170: case 0xf370: case 0xf570: case 0xf770: case 0xf970: case 0xfb70: case 0xfd70: case 0xff70:
 	case 0xf178: case 0xf378: case 0xf578: case 0xf778: case 0xf978: case 0xfb78: case 0xfd78: case 0xff78:
 		// software interrupt through its own vector, returns with reti
+		eat_cycles(0, 3); // in addition to the one counted already
 		push(m_core->m_r[REG_PC], &m_core->m_r[REG_SP]);
 		push(m_core->m_r[REG_SR], &m_core->m_r[REG_SP]);
 		if (m_core->m_ine)
@@ -527,6 +535,10 @@ void unsp_device::execute_muls_ss(const uint16_t rd, const uint16_t rs, const ui
 	const uint32_t rsv = m_core->m_r[rs];
 	int64_t lres = 0;
 	uint16_t values[16];
+
+	// for both operands in the same memory; it is faster if they aren't
+	eat_cycles(0, m_core->m_fir_move ? (3 * size) : (2 + 2 * size));
+
 	for (uint16_t i = 0; i < size; i++)
 	{
 		values[i] = read16(rdv + i);
