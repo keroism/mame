@@ -79,6 +79,11 @@ void st7735_lcdc_device::lcdc_command_w(u8 data)
 		logerror("command is %02x (SLEEP OUT - no params expected)\n", m_command);
 		m_sleep = 0;
 	}
+	else if (m_command == 0x28)
+	{
+		logerror("command is %02x (DISPLAY OFF - no params expected)\n", m_command);
+		m_displayon = 0;
+	}
 	else if (m_command == 0x29)
 	{
 		logerror("command is %02x (DISPLAY ON - no params expected)\n", m_command);
