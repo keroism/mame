@@ -31,9 +31,11 @@
     2a  destination address
     2b  length in words
 
-    The block starts with the CPU vector table, which stays in use from the
-    flash: programs reuse the RAM it was loaded to, and keep interrupts disabled
-    while they access the flash by themselves.
+    The block starts with the CPU vector table. Interrupts take their vectors
+    from a copy of it at the start of the RAM. A real unit crashes on the first
+    interrupt if that is overwritten, and programs leave the 16 words alone but
+    use the RAM right after them. They don't write the table themselves, so it
+    has to be the boot ROM that does.
 
     TODO:
     - SPU (the programs of the known users mix their sound in software)
@@ -41,6 +43,7 @@
     - the touch block's timers for other uses than touch key sensing
     - DMA requests other than SPI2 and memory to memory
     - watchdog
+    - time it takes to read the flash, and the instruction cache
 */
 
 #include "emu.h"
@@ -69,6 +72,9 @@ namespace {
 
 constexpr offs_t FLASH_BASE = 0x8000;
 constexpr offs_t FLASH_WINDOW = 0x300000;
+
+// size of the CPU vector table
+constexpr u16 VECTORS = 16;
 
 // end of the RAM that isn't shared with the cache
 constexpr u16 BOOT_STACK = 0x0fff;
@@ -395,14 +401,19 @@ void generalplus_gpce5_device::load_boot_block()
 
 	bool const valid = (m_spirom[0x00] == 0x3558) && (m_spirom[0x01] == 0x4345) && // "CE5X"
 			(source >= FLASH_BASE) && ((source - FLASH_BASE + length) <= m_spirom.length()) &&
-			((dest + length) <= m_ram.length());
+			(length >= VECTORS) && ((dest + length) <= m_ram.length());
 	if (valid)
+	{
 		std::copy_n(&m_spirom[source - FLASH_BASE], length, &m_ram[dest]);
+		std::copy_n(&m_spirom[source - FLASH_BASE], VECTORS, &m_ram[0]);
+	}
 	else
+	{
 		logerror("no valid boot block in the flash\n");
+	}
 
-	set_vectorbase(source);
-	set_bootvectorbase(source);
+	set_vectorbase(0);
+	set_bootvectorbase(0);
 }
 
 u16 generalplus_gpce5_device::flash_window_r(offs_t offset)
@@ -602,13 +613,16 @@ void generalplus_gpce5_device::fiq_sel_w(u16 data)
 
 // Timers
 
-// The header gives all of the timers the same clocks, but the two slowest ones
-// have to be four times faster for timer B. bitzeehp times the columns of its
-// display with it: they start from a table entry after one coil reversal, or
-// for an earlier start after the one before it, 25ms ahead by timer C. The
-// longest delay of the second kind is 64036 counts at half the rate of the
-// first, and that takes 25ms only at a 32nd of the system clock. The columns
-// would also take longer than the whole swing at the rate in the header.
+// Timers A and B only count 14 bits. They load the value of their data register
+// divided by four, with the two upper bits set. On a real unit timer A reads
+// fb00 with ec00 in its data register, and timer B c000 with 0. With clocks 14
+// and 15 timer B then goes up at 1/64 and 1/128 of the system clock, as the
+// header has them, and wraps from ffff to c000. Timer C has all 16 bits.
+//
+// What is kept here are the 16 bits of the data register, which count four times
+// as fast, so 1/16 and 1/32 for those two. The display of bitzeehp shows that it
+// takes that long to overflow: the longest delay it uses for a line, 64036, has
+// to last 25ms, and all lines of a picture have to fit into a swing of 25ms.
 
 u32 generalplus_gpce5_device::timer_clock(unsigned which) const
 {
@@ -674,7 +688,12 @@ TIMER_CALLBACK_MEMBER(generalplus_gpce5_device::timer_overflow)
 
 u16 generalplus_gpce5_device::timer_r(offs_t offset)
 {
-	return BIT(offset, 0) ? timer_count(offset >> 1) : m_timer[offset >> 1].data;
+	unsigned const which = offset >> 1;
+	if (!BIT(offset, 0))
+		return m_timer[which].data;
+
+	u16 const count = timer_count(which);
+	return (which == 2) ? count : (0xc000 | (count >> 2));
 }
 
 void generalplus_gpce5_device::timer_w(offs_t offset, u16 data)
@@ -682,7 +701,8 @@ void generalplus_gpce5_device::timer_w(offs_t offset, u16 data)
 	unsigned const which = offset >> 1;
 	if (BIT(offset, 0))
 	{
-		timer_run(which, data);
+		// loads the data register, no matter what is written
+		timer_run(which, m_timer[which].data);
 	}
 	else
 	{
